@@ -28,7 +28,18 @@ data class Win11Colors(
     val selectionBorder: Color,
     val pillActive: Color,
     val pillInactive: Color,
-    val searchFieldBg: Color
+    val searchFieldBg: Color,
+    val explorerTabBar: Color,
+    val explorerToolbar: Color,
+    val explorerRibbonBg: Color,
+    val explorerCanvas: Color,
+    val explorerAddressBg: Color,
+    val explorerAddressBorder: Color,
+    val explorerNavActive: Color,
+    val explorerFileTabBg: Color,
+    val explorerSectionHeader: Color,
+    val explorerDriveBar: Color,
+    val explorerDriveTrack: Color
 )
 
 private val Win11DarkPalette = Win11Colors(
@@ -48,7 +59,18 @@ private val Win11DarkPalette = Win11Colors(
     selectionBorder = WinSelectionBorder,
     pillActive = WinAccentCyan,
     pillInactive = Color(0x80FFFFFF),
-    searchFieldBg = Color(0xFF141820)
+    searchFieldBg = Color(0xFF141820),
+    explorerTabBar = WinExplorerDarkTabBar,
+    explorerToolbar = WinExplorerDarkToolbar,
+    explorerRibbonBg = WinExplorerDarkRibbonBg,
+    explorerCanvas = WinExplorerDarkCanvas,
+    explorerAddressBg = WinExplorerDarkAddressBg,
+    explorerAddressBorder = WinExplorerDarkAddressBorder,
+    explorerNavActive = WinExplorerDarkNavActive,
+    explorerFileTabBg = WinExplorerDarkFileTabBg,
+    explorerSectionHeader = WinExplorerDarkSectionHeader,
+    explorerDriveBar = WinExplorerDarkDriveBar,
+    explorerDriveTrack = WinExplorerDarkDriveTrack
 )
 
 private val Win11LightPalette = Win11Colors(
@@ -68,7 +90,18 @@ private val Win11LightPalette = Win11Colors(
     selectionBorder = WinSelectionBorder,
     pillActive = WinAccentBlue,
     pillInactive = Color(0x731A1D23),
-    searchFieldBg = Color(0xFFFFFFFF)
+    searchFieldBg = Color(0xFFFFFFFF),
+    explorerTabBar = WinExplorerLightTabBar,
+    explorerToolbar = WinExplorerLightToolbar,
+    explorerRibbonBg = WinExplorerLightRibbonBg,
+    explorerCanvas = WinExplorerLightCanvas,
+    explorerAddressBg = WinExplorerLightAddressBg,
+    explorerAddressBorder = WinExplorerLightAddressBorder,
+    explorerNavActive = WinExplorerLightNavActive,
+    explorerFileTabBg = WinExplorerLightFileTabBg,
+    explorerSectionHeader = WinExplorerLightSectionHeader,
+    explorerDriveBar = WinExplorerLightDriveBar,
+    explorerDriveTrack = WinExplorerLightDriveTrack
 )
 
 val LocalWin11Colors = staticCompositionLocalOf { Win11DarkPalette }

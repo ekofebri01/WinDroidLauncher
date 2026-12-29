@@ -67,34 +67,7 @@ fun ExplorerItemIcon(
     size: Dp,
     modifier: Modifier = Modifier
 ) {
-    if (item.isDirectory) {
-        Win11FolderIcon(size = size, modifier = modifier)
-        return
-    }
-    val (icon, tint) = when (item.kind) {
-        FileItemKind.FOLDER -> Icons.Rounded.Description to Color(0xFFF6B93B)
-        FileItemKind.TEXT -> Icons.Rounded.Description to Color(0xFF60CDFF)
-        FileItemKind.IMAGE -> Icons.Rounded.Image to Color(0xFF4CD4A9)
-        FileItemKind.AUDIO -> Icons.Rounded.AudioFile to Color(0xFFFF8C42)
-        FileItemKind.VIDEO -> Icons.Rounded.VideoFile to Color(0xFFA78BFA)
-        FileItemKind.PDF -> Icons.Rounded.PictureAsPdf to Color(0xFFEF4444)
-        FileItemKind.ARCHIVE -> Icons.Rounded.Archive to Color(0xFFF59E0B)
-        FileItemKind.OTHER -> Icons.AutoMirrored.Rounded.InsertDriveFile to Color(0xFF94A3B8)
-    }
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(6.dp))
-            .background(tint.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = item.name,
-            tint = tint,
-            modifier = Modifier.size(size * 0.68f)
-        )
-    }
+    Win11FolderOrItemIcon(item = item, size = size, modifier = modifier)
 }
 
 @Composable

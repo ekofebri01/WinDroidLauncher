@@ -70,6 +70,7 @@ import com.example.ui.components.Win11CalendarFlyout
 import com.example.ui.components.Win11ContextMenuDialog
 import com.example.ui.components.Win11DesktopGrid
 import com.example.ui.components.Win11DesktopWidgetsLayer
+import com.example.ui.components.Win11ExplorerTabStrip
 import com.example.ui.components.Win11FileExplorerContent
 import com.example.ui.components.Win11HiddenTrayFlyout
 import com.example.ui.components.Win11InAppUpdateDialog
@@ -451,6 +452,7 @@ private fun Win11DesktopRoot(
                 // Open Windows Layer
                 state.openWindows.filterNot { it.isMinimized }.forEachIndexed { index, winState ->
                     androidx.compose.runtime.key(winState.type) {
+                        val isExplorer = winState.type == DesktopWindowType.FILE_EXPLORER
                         Win11WindowFrame(
                             windowState = winState,
                             isFocused = state.activeWindowType == winState.type,
@@ -458,7 +460,21 @@ private fun Win11DesktopRoot(
                             onFocus = { viewModel.openWindow(winState.type) },
                             onMinimize = { viewModel.minimizeWindow(winState.type) },
                             onToggleMaximize = { viewModel.toggleMaximizeWindow(winState.type) },
-                            onClose = { viewModel.closeWindow(winState.type) }
+                            onClose = { viewModel.closeWindow(winState.type) },
+                            useExplorerFrameColors = isExplorer,
+                            customTitleBar = if (isExplorer) {
+                                { dragModifier, captionButtons ->
+                                    Win11ExplorerTabStrip(
+                                        tabs = explorerState.tabs,
+                                        activeTabIndex = explorerState.activeTabIndex,
+                                        dragModifier = dragModifier,
+                                        captionButtons = captionButtons,
+                                        onSelectTab = { explorerViewModel.selectTab(it) },
+                                        onAddTab = { explorerViewModel.addNewTab() },
+                                        onCloseTab = { explorerViewModel.closeTab(it) }
+                                    )
+                                }
+                            } else null
                         ) {
                         when (winState.type) {
                             DesktopWindowType.FILE_EXPLORER -> Win11FileExplorerContent(
@@ -506,7 +522,8 @@ private fun Win11DesktopRoot(
                                         viewModel.showToast("Desktop wallpaper updated")
                                     }
                                 },
-                                onDismissPreview = { explorerViewModel.dismissPreview() }
+                                onDismissPreview = { explorerViewModel.dismissPreview() },
+                                showEmbeddedTabStrip = false
                             )
                             DesktopWindowType.THIS_PC -> ThisPcWindowContent(
                                 telemetry = state.telemetry,

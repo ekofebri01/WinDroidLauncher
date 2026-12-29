@@ -66,6 +66,8 @@ fun Win11WindowFrame(
     onToggleMaximize: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    useExplorerFrameColors: Boolean = false,
+    customTitleBar: (@Composable (dragModifier: Modifier, captionButtons: @Composable () -> Unit) -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val winColors = LocalWin11Colors.current
@@ -81,14 +83,14 @@ fun Win11WindowFrame(
         val minHeightPx = with(density) { minOf(230.dp, maxHeight * 0.72f).toPx() }
 
         val defaultWidthDp = if (maxWidth < 520.dp) {
-            (maxWidth * 0.90f).coerceAtLeast(250.dp.coerceAtMost(maxWidth))
+            (maxWidth * 0.94f).coerceAtLeast(250.dp.coerceAtMost(maxWidth))
         } else {
-            (maxWidth * 0.80f).coerceAtMost(760.dp)
+            (maxWidth * 0.84f).coerceAtMost(840.dp)
         }
         val defaultHeightDp = if (maxHeight < 600.dp) {
-            (maxHeight * 0.74f).coerceAtLeast(230.dp.coerceAtMost(maxHeight))
+            (maxHeight * 0.78f).coerceAtLeast(230.dp.coerceAtMost(maxHeight))
         } else {
-            (maxHeight * 0.78f).coerceAtMost(580.dp)
+            (maxHeight * 0.80f).coerceAtMost(600.dp)
         }
 
         val defaultWidthPx = with(density) { defaultWidthDp.toPx() }
@@ -121,7 +123,7 @@ fun Win11WindowFrame(
         val clampedPosY = posY.coerceIn(0f, maxPosY)
 
         val isMaximized = windowState.isMaximized
-        val shape = if (isMaximized) RoundedCornerShape(8.dp) else RoundedCornerShape(12.dp)
+        val shape = if (isMaximized) RoundedCornerShape(8.dp) else RoundedCornerShape(10.dp)
 
         val windowModifier = if (isMaximized) {
             Modifier
@@ -134,9 +136,86 @@ fun Win11WindowFrame(
                 .height(with(density) { effectiveHeightPx.toDp() })
         }
 
+        val titleDragModifier = Modifier
+            .pointerInput(windowState.type, isMaximized) {
+                detectTapGestures(
+                    onDoubleTap = { latestOnToggleMaximize() }
+                )
+            }
+            .then(
+                if (!isMaximized) {
+                    Modifier.pointerInput(windowState.type) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val curW = winWidthPx.coerceIn(latestMinW, latestCanvasW)
+                            val curMinVisible = with(density) { 72.dp.toPx() }.coerceAtMost(curW)
+                            val curMinX = -(curW - curMinVisible)
+                            val curMaxX = (latestCanvasW - curMinVisible).coerceAtLeast(curMinX)
+                            val curMaxY = (latestCanvasH - with(density) { 44.dp.toPx() }).coerceAtLeast(0f)
+                            posX = (posX + dragAmount.x).coerceIn(curMinX, curMaxX)
+                            posY = (posY + dragAmount.y).coerceIn(0f, curMaxY)
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .testTag("window_title_bar_${windowState.type.name}")
+
+        val captionButtons: @Composable () -> Unit = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                WindowCaptionButton(
+                    onClick = onMinimize,
+                    contentDescription = "Minimize",
+                    tint = winColors.textPrimary,
+                    testTag = "window_minimize_${windowState.type.name}",
+                    flatWin11Style = useExplorerFrameColors
+                ) {
+                    Icon(
+                        Icons.Rounded.Minimize,
+                        contentDescription = "Minimize",
+                        tint = winColors.textPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                WindowCaptionButton(
+                    onClick = onToggleMaximize,
+                    contentDescription = if (isMaximized) "Cascade / Restore" else "Maximize",
+                    tint = winColors.textPrimary,
+                    testTag = "window_maximize_${windowState.type.name}",
+                    flatWin11Style = useExplorerFrameColors
+                ) {
+                    Icon(
+                        if (isMaximized) Icons.Rounded.FilterNone else Icons.Rounded.CropSquare,
+                        contentDescription = if (isMaximized) "Cascade / Restore" else "Maximize",
+                        tint = winColors.textPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                WindowCaptionButton(
+                    onClick = onClose,
+                    contentDescription = "Close",
+                    tint = winColors.textPrimary,
+                    containerColor = if (useExplorerFrameColors) Color.Transparent else WinCloseRed.copy(alpha = 0.14f),
+                    testTag = "window_close_${windowState.type.name}",
+                    flatWin11Style = useExplorerFrameColors
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = winColors.textPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
         Surface(
             modifier = windowModifier
-                .shadow(if (isFocused) 24.dp else 10.dp, shape)
+                .shadow(if (isFocused) 26.dp else 10.dp, shape)
                 .border(
                     width = 1.dp,
                     color = if (isFocused) winColors.border else winColors.subtleBorder,
@@ -154,108 +233,44 @@ fun Win11WindowFrame(
                 }
                 .testTag("window_${windowState.type.name}"),
             shape = shape,
-            color = winColors.micaSurface
+            color = if (useExplorerFrameColors) winColors.explorerTabBar else winColors.micaSurface
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Windows 11 Title Bar: drag to move, double-tap to maximize/cascade
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp)
-                            .background(winColors.cardSurface.copy(alpha = 0.72f))
-                            .pointerInput(windowState.type, isMaximized) {
-                                detectTapGestures(
-                                    onDoubleTap = { latestOnToggleMaximize() }
+                    if (customTitleBar != null) {
+                        customTitleBar(titleDragModifier, captionButtons)
+                    } else {
+                        // Windows 11 Title Bar: drag to move, double-tap to maximize/cascade
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .background(winColors.cardSurface.copy(alpha = 0.72f))
+                                .then(titleDragModifier)
+                                .padding(start = 10.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                WindowTypeIconView(type = windowState.type, size = 18.dp)
+                                Text(
+                                    text = windowState.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = winColors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            .then(
-                                if (!isMaximized) {
-                                    Modifier.pointerInput(windowState.type) {
-                                        detectDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            val curW = winWidthPx.coerceIn(latestMinW, latestCanvasW)
-                                            val curMinVisible = with(density) { 72.dp.toPx() }.coerceAtMost(curW)
-                                            val curMinX = -(curW - curMinVisible)
-                                            val curMaxX = (latestCanvasW - curMinVisible).coerceAtLeast(curMinX)
-                                            val curMaxY = (latestCanvasH - with(density) { 44.dp.toPx() }).coerceAtLeast(0f)
-                                            posX = (posX + dragAmount.x).coerceIn(curMinX, curMaxX)
-                                            posY = (posY + dragAmount.y).coerceIn(0f, curMaxY)
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .padding(start = 10.dp, end = 4.dp)
-                            .testTag("window_title_bar_${windowState.type.name}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            WindowTypeIconView(type = windowState.type, size = 18.dp)
-                            Text(
-                                text = windowState.title,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                                color = winColors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+
+                            captionButtons()
                         }
 
-                        // Classic Windows 11 top-right Minimize, Cascade/Maximize, Close controls
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            WindowCaptionButton(
-                                onClick = onMinimize,
-                                contentDescription = "Minimize",
-                                tint = winColors.textPrimary,
-                                testTag = "window_minimize_${windowState.type.name}"
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Minimize,
-                                    contentDescription = "Minimize",
-                                    tint = winColors.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            WindowCaptionButton(
-                                onClick = onToggleMaximize,
-                                contentDescription = if (isMaximized) "Cascade / Restore" else "Maximize",
-                                tint = winColors.textPrimary,
-                                testTag = "window_maximize_${windowState.type.name}"
-                            ) {
-                                Icon(
-                                    if (isMaximized) Icons.Rounded.FilterNone else Icons.Rounded.CropSquare,
-                                    contentDescription = if (isMaximized) "Cascade / Restore" else "Maximize",
-                                    tint = winColors.textPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            WindowCaptionButton(
-                                onClick = onClose,
-                                contentDescription = "Close",
-                                tint = winColors.textPrimary,
-                                containerColor = WinCloseRed.copy(alpha = 0.14f),
-                                testTag = "window_close_${windowState.type.name}"
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Close",
-                                    tint = winColors.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
+                        HorizontalDivider(thickness = 1.dp, color = winColors.subtleBorder)
                     }
-
-                    HorizontalDivider(thickness = 1.dp, color = winColors.subtleBorder)
 
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         content()
@@ -405,12 +420,13 @@ private fun WindowCaptionButton(
     tint: Color,
     testTag: String,
     containerColor: Color = Color.Transparent,
+    flatWin11Style: Boolean = false,
     icon: @Composable () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(width = 36.dp, height = 32.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .size(width = if (flatWin11Style) 38.dp else 36.dp, height = if (flatWin11Style) 36.dp else 32.dp)
+            .clip(if (flatWin11Style) RoundedCornerShape(0.dp) else RoundedCornerShape(6.dp))
             .background(containerColor)
             .clickable(onClickLabel = contentDescription, onClick = onClick)
             .testTag(testTag),

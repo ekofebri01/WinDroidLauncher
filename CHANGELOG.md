@@ -4,6 +4,22 @@ Semua perubahan penting pada proyek **Win11 Launcher** didokumentasikan di file 
 
 Format changelog mengacu pada [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-29
+
+### Changed
+- **Redesain File Explorer Gaya Klasik Ribbon (`Win11ExplorerRibbon`, `Win11ExplorerChrome`, `Win11ExplorerViews`, `Win11ExplorerIcons`)**
+  - Menghadirkan pita tab klasik **File / Home / Share / View** (tertutup secara default dan dapat diperluas saat diketuk) lengkap dengan tombol **File** biru solid, tombol lipat/buka pita, dan dialog bantuan **?**.
+  - Menata ulang address bar dan kolom pencarian persegi panjang berbingkai tegas dengan dropdown lokasi cepat dan tombol refresh yang menyatu.
+  - Memperbarui navigasi kiri dengan **Quick access** berikon bintang biru dan highlight biru muda penuh lebar (otomatis adaptif Dark/Light) yang terhubung ke fitur nyata **This PC**, **Device Storage** (folder SAF dengan lencana centang hijau), dan **Recycle Bin**.
+  - Menyusun kanvas **Frequent folders (N)** dua kolom dengan ikon folder kuning klasik dan **Recent files (N)** satu kolom beserta kolom lokasi file, sambil tetap mempertahankan multi-tab adaptif di title bar.
+- **Perombakan Start Menu Gaya Windows 11 23H2/24H2 (`Win11StartMenu`, `Win11StartMenuAllApps`)**
+  - Membersihkan bagian atas Start Menu menjadi kolom pencarian berbentuk pil netral (tanpa handle geser/panah tutup) langsung di atas permukaan Mica.
+  - Mengubah grid **Pinned** menjadi kisi klasik **6 kolom × 3 baris** berbasis halaman (`HorizontalPager`) dengan titik indikator halaman di sisi kanan (otomatis menyesuaikan menjadi 4 kolom di layar sangat sempit).
+  - Memperbarui bagian **Recommended** menjadi daftar 2 kolom tanpa bingkai kartu langsung di atas kanvas Mica.
+  - Menambahkan tombol pemilih mode **List / Grid / Category** ala Windows 11 24H2 di layar **All apps**, termasuk kartu kategori kluster ikon 2×2 otomatis dengan tampilan *drill-down*.
+- **Build Release APK v1.1.0**
+  - Rilis APK v1.1.0 (`versionCode = 5`) untuk mendukung pembaruan timpa langsung.
+
 ## [1.0.3] - 2026-11-17
 
 ### Added
