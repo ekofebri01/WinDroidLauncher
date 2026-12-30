@@ -31,11 +31,16 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
-      - name: Accept Android SDK Licenses
+      - name: Accept Licenses & Install Android SDK 36.1
         run: |
           set +o pipefail
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --update > /dev/null 2>&1 || true
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v6
@@ -43,18 +48,53 @@ jobs:
           gradle-version: '9.3.1'
           cache-provider: 'basic'
 
-      - name: Prepare Keystores (Debug & Release)
+      - name: Prepare & Verify Keystores
         id: keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ ! -f "${{ github.workspace }}/debug.keystore" ] && [ -f "${{ github.workspace }}/debug.keystore.base64" ]; then
-            tr -d '\r\n' < "${{ github.workspace }}/debug.keystore.base64" | base64 -d > "${{ github.workspace }}/debug.keystore"
+            tr -d '[:space:]' < "${{ github.workspace }}/debug.keystore.base64" | base64 -d > "${{ github.workspace }}/debug.keystore"
           fi
 
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
-            echo "keystore_path=${{ github.workspace }}/my-upload-key.jks" >> "$GITHUB_OUTPUT"
+            RELEASE_JKS="${{ github.workspace }}/my-upload-key.jks"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RELEASE_JKS" || {
+              echo "::error::Gagal mendekode KEYSTORE_BASE64. Pastikan isi secret adalah hasil base64 valid dari file .jks tanpa spasi/teks tambahan."
+              exit 1
+            }
+
+            if [ ! -s "$RELEASE_JKS" ]; then
+              echo "::error::File my-upload-key.jks hasil dekode kosong. Periksa kembali secret KEYSTORE_BASE64."
+              exit 1
+            fi
+
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              if [ -z "$RAW_STORE_PASSWORD" ]; then
+                echo "::error::Secret STORE_PASSWORD belum diisi di GitHub Secrets."
+                exit 1
+              fi
+              if [ -z "$RAW_KEY_PASSWORD" ]; then
+                echo "::error::Secret KEY_PASSWORD belum diisi di GitHub Secrets."
+                exit 1
+              fi
+            fi
+
+            EFFECTIVE_STORE_PASS="${RAW_STORE_PASSWORD:-android}"
+            export EFFECTIVE_STORE_PASS
+            if ! keytool -list -keystore "$RELEASE_JKS" -storepass:env EFFECTIVE_STORE_PASS -alias upload > /dev/null 2>&1; then
+              if keytool -list -keystore "$RELEASE_JKS" -storepass:env EFFECTIVE_STORE_PASS > /dev/null 2>&1; then
+                echo "::error::Keystore valid dan password benar, tetapi alias 'upload' tidak ditemukan di dalam keystore."
+              else
+                echo "::error::Keystore tidak dapat dibuka dengan STORE_PASSWORD yang diberikan (cek kembali KEYSTORE_BASE64 dan STORE_PASSWORD)."
+              fi
+              exit 1
+            fi
+
+            echo "Release keystore verified cleanly (alias: upload)."
+            echo "keystore_path=$RELEASE_JKS" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             echo "::error::Secret KEYSTORE_BASE64 belum diisi di GitHub Settings -> Secrets and variables -> Actions. Diperlukan untuk menandatangani rilis tag v*."
             exit 1
@@ -63,7 +103,18 @@ jobs:
             echo "keystore_path=${{ github.workspace }}/debug.keystore" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run Unit Tests & Build Release APK
+      - name: Run Unit Tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace --no-configuration-cache
+
+      - name: Upload Unit Test Report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+
+      - name: Build Release APK
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
           RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -71,7 +122,7 @@ jobs:
         run: |
           export STORE_PASSWORD="${RAW_STORE_PASSWORD:-android}"
           export KEY_PASSWORD="${RAW_KEY_PASSWORD:-android}"
-          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon
+          gradle :app:assembleRelease --no-daemon --stacktrace --no-configuration-cache
 
       - name: Cleanup Keystores from Runner
         if: always()
