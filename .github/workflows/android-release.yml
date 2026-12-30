@@ -54,6 +54,7 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RAW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           if [ ! -f "${{ github.workspace }}/debug.keystore" ] && [ -f "${{ github.workspace }}/debug.keystore.base64" ]; then
             tr -d '[:space:]' < "${{ github.workspace }}/debug.keystore.base64" | base64 -d > "${{ github.workspace }}/debug.keystore"
@@ -83,17 +84,35 @@ jobs:
             fi
 
             EFFECTIVE_STORE_PASS="${RAW_STORE_PASSWORD:-android}"
-            export EFFECTIVE_STORE_PASS
-            if ! keytool -list -keystore "$RELEASE_JKS" -storepass:env EFFECTIVE_STORE_PASS -alias upload > /dev/null 2>&1; then
+            EFFECTIVE_KEY_PASS="${RAW_KEY_PASSWORD:-$EFFECTIVE_STORE_PASS}"
+            EFFECTIVE_ALIAS="$(printf '%s' "${RAW_KEY_ALIAS:-}" | tr -d '\r\n' | xargs)"
+            EFFECTIVE_ALIAS="${EFFECTIVE_ALIAS:-upload}"
+            export EFFECTIVE_STORE_PASS EFFECTIVE_KEY_PASS
+
+            if ! keytool -list -keystore "$RELEASE_JKS" -storepass:env EFFECTIVE_STORE_PASS -alias "$EFFECTIVE_ALIAS" > /dev/null 2>&1; then
               if keytool -list -keystore "$RELEASE_JKS" -storepass:env EFFECTIVE_STORE_PASS > /dev/null 2>&1; then
-                echo "::error::Keystore valid dan password benar, tetapi alias 'upload' tidak ditemukan di dalam keystore."
+                echo "::error::Keystore valid dan password benar, tetapi alias '$EFFECTIVE_ALIAS' tidak ditemukan di dalam keystore. Cek secret KEY_ALIAS."
               else
                 echo "::error::Keystore tidak dapat dibuka dengan STORE_PASSWORD yang diberikan (cek kembali KEYSTORE_BASE64 dan STORE_PASSWORD)."
               fi
               exit 1
             fi
 
-            echo "Release keystore verified cleanly (alias: upload)."
+            if [ "${EFFECTIVE_ALIAS,,}" != "upload" ]; then
+              if ! keytool -changealias \
+                -keystore "$RELEASE_JKS" \
+                -storepass:env EFFECTIVE_STORE_PASS \
+                -alias "$EFFECTIVE_ALIAS" \
+                -destalias upload \
+                -keypass:env EFFECTIVE_KEY_PASS > /dev/null 2>&1; then
+                echo "::error::Gagal memetakan alias '$EFFECTIVE_ALIAS' ke 'upload' pada salinan sementara runner. Periksa kembali KEY_PASSWORD."
+                exit 1
+              fi
+              echo "Release keystore alias mapped cleanly to 'upload' on runner copy (signature fingerprint unchanged)."
+            else
+              echo "Release keystore verified cleanly (alias: upload)."
+            fi
+
             echo "keystore_path=$RELEASE_JKS" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             echo "::error::Secret KEYSTORE_BASE64 belum diisi di GitHub Settings -> Secrets and variables -> Actions. Diperlukan untuk menandatangani rilis tag v*."
