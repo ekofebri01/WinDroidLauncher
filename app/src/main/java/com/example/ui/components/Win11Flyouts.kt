@@ -981,7 +981,7 @@ fun Win11TaskViewFlyout(
                             modifier = Modifier.padding(top = 6.dp)
                         )
                     }
-                    items(recentApps, key = { it.packageName }) { app ->
+                    items(recentApps, key = { it.appKey }) { app ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1150,7 +1150,7 @@ fun Win11ContextMenuDialog(
     onTogglePinTaskbar: (String) -> Unit,
     onToggleDesktopApp: (String) -> Unit,
     onRemoveShortcut: (DesktopShortcut) -> Unit,
-    onOpenAppInfo: (String) -> Unit,
+    onOpenAppInfo: (InstalledApp) -> Unit,
     onSetIconSize: (DesktopIconSize) -> Unit,
     onToggleSortAlpha: () -> Unit,
     onRefreshDesktop: () -> Unit,
@@ -1286,30 +1286,30 @@ fun Win11ContextMenuDialog(
                     }
 
                     if (app != null) {
-                        val isStartPinned = preferences.pinnedStartPackages.contains(app.packageName)
-                        val isTaskbarPinned = preferences.pinnedTaskbarPackages.contains(app.packageName)
-                        val isDesktopPinned = preferences.desktopAppPackages.contains(app.packageName)
+                        val isStartPinned = preferences.pinnedStartPackages.contains(app.appKey)
+                        val isTaskbarPinned = preferences.pinnedTaskbarPackages.contains(app.appKey)
+                        val isDesktopPinned = preferences.desktopAppPackages.contains(app.appKey)
 
                         ContextMenuRow(
                             icon = Icons.Rounded.PushPin,
                             label = if (isStartPinned) "Unpin from Start" else "Pin to Start",
-                            onClick = { onTogglePinStart(app.packageName) }
+                            onClick = { onTogglePinStart(app.appKey) }
                         )
                         ContextMenuRow(
                             icon = Icons.Rounded.PushPin,
                             label = if (isTaskbarPinned) "Unpin from Taskbar" else "Pin to Taskbar",
-                            onClick = { onTogglePinTaskbar(app.packageName) }
+                            onClick = { onTogglePinTaskbar(app.appKey) }
                         )
                         ContextMenuRow(
                             icon = Icons.Rounded.Home,
                             label = if (isDesktopPinned) "Remove from Desktop" else "Add shortcut to Desktop",
-                            onClick = { onToggleDesktopApp(app.packageName) }
+                            onClick = { onToggleDesktopApp(app.appKey) }
                         )
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
                         ContextMenuRow(
                             icon = Icons.Rounded.Info,
                             label = "App info & Uninstall",
-                            onClick = { onOpenAppInfo(app.packageName) }
+                            onClick = { onOpenAppInfo(app) }
                         )
                     } else if (shortcut != null && shortcut.kind != ShortcutKind.SETTINGS) {
                         ContextMenuRow(

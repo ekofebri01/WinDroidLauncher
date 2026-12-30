@@ -23,6 +23,7 @@ import com.example.model.GitHubUpdateStatus
 import com.example.model.HomeLauncherStatus
 import com.example.model.InAppUpdateStage
 import com.example.model.InstalledApp
+import com.example.model.WorkProfileStatus
 import com.example.model.LauncherPreferences
 import com.example.model.ShortcutKind
 import com.example.model.SystemTelemetry
@@ -46,6 +47,7 @@ import java.util.Calendar
 data class LauncherUiState(
     val preferences: LauncherPreferences = LauncherPreferences(),
     val installedApps: List<InstalledApp> = emptyList(),
+    val workProfileStatus: WorkProfileStatus = WorkProfileStatus(),
     val isLoadingApps: Boolean = true,
     val desktopShortcuts: List<DesktopShortcut> = emptyList(),
     val pinnedStartApps: List<InstalledApp> = emptyList(),
@@ -95,6 +97,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val widgetManager = DesktopWidgetManager(application)
 
     private val installedAppsFlow = MutableStateFlow<List<InstalledApp>>(emptyList())
+    private val workProfileStatusFlow = MutableStateFlow(systemRepo.readWorkProfileStatus())
     private val isLoadingAppsFlow = MutableStateFlow(true)
     private val telemetryFlow = MutableStateFlow(systemRepo.readCurrentTelemetry())
     private val homeStatusFlow = MutableStateFlow(systemRepo.readHomeLauncherStatus())
@@ -147,6 +150,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         githubUpdateFlow,
         availableWidgetsFlow,
         isLoadingWidgetsFlow,
+        workProfileStatusFlow,
         uiInteractionFlow
     ) { values ->
         val prefs = values[0] as LauncherPreferences
@@ -160,26 +164,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         @Suppress("UNCHECKED_CAST")
         val widgets = values[7] as List<AppWidgetItem>
         val isLoadingWidgets = values[8] as Boolean
-        val interaction = values[9] as InteractionState
+        val workStatus = values[9] as WorkProfileStatus
+        val interaction = values[10] as InteractionState
 
-        val appByPkg = apps.associateBy { it.packageName }
+        val appByKey = apps.associateBy { it.appKey }
 
         val defaultStartSeed = computeDefaultStartSeed(apps)
-        val startPackages = prefs.pinnedStartPackages.ifEmpty { defaultStartSeed }
-        val pinnedStartApps = startPackages.mapNotNull { appByPkg[it] }
+        val startKeys = prefs.pinnedStartPackages.ifEmpty { defaultStartSeed }
+        val pinnedStartApps = startKeys.mapNotNull { appByKey[it] }
 
         val defaultTaskbarSeed = computeDefaultTaskbarSeed(apps)
-        val taskbarPackages = prefs.pinnedTaskbarPackages.ifEmpty { defaultTaskbarSeed }
-        val pinnedTaskbarApps = taskbarPackages.mapNotNull { appByPkg[it] }
+        val taskbarKeys = prefs.pinnedTaskbarPackages.ifEmpty { defaultTaskbarSeed }
+        val pinnedTaskbarApps = taskbarKeys.mapNotNull { appByKey[it] }
 
-        val recentApps = prefs.recentAppPackages.mapNotNull { appByPkg[it] }
-            .ifEmpty { apps.take(4) }
+        val recentApps = prefs.recentAppPackages.mapNotNull { appByKey[it] }
+            .ifEmpty { apps.filterNot { it.isWorkProfile }.take(4) }
 
-        val desktopShortcuts = buildDesktopShortcuts(prefs, appByPkg)
+        val desktopShortcuts = buildDesktopShortcuts(prefs, appByKey)
 
         LauncherUiState(
             preferences = prefs,
             installedApps = apps,
+            workProfileStatus = workStatus,
             isLoadingApps = isLoading,
             desktopShortcuts = desktopShortcuts,
             pinnedStartApps = pinnedStartApps,
@@ -283,40 +289,74 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun refreshInstalledApps() {
         viewModelScope.launch {
             isLoadingAppsFlow.value = true
+            workProfileStatusFlow.value = systemRepo.readWorkProfileStatus()
             installedAppsFlow.value = systemRepo.loadInstalledApps()
             telemetryFlow.value = systemRepo.readCurrentTelemetry()
             isLoadingAppsFlow.value = false
         }
     }
 
+    fun toggleWorkProfilePaused() {
+        val current = workProfileStatusFlow.value
+        if (!current.hasWorkProfile) {
+            showToast("Work Profile tidak terdeteksi di perangkat ini")
+            return
+        }
+        val targetPause = !current.isPaused
+        when (systemRepo.requestWorkProfilePaused(targetPause)) {
+            SystemRepository.WorkProfileToggleResult.SUCCESS -> {
+                workProfileStatusFlow.value = systemRepo.readWorkProfileStatus()
+                refreshInstalledApps()
+                showToast(
+                    if (targetPause) "Work Profile dijeda" else "Work Profile diaktifkan"
+                )
+            }
+            SystemRepository.WorkProfileToggleResult.REQUIRES_DEFAULT_HOME -> {
+                showToast("Jadikan Win11 Launcher sebagai Home default untuk menjeda/mengaktifkan Work Profile")
+            }
+            SystemRepository.WorkProfileToggleResult.UNSUPPORTED_API -> {
+                showToast("Fitur jeda Work Profile membutuhkan Android 9 ke atas")
+            }
+            SystemRepository.WorkProfileToggleResult.NO_WORK_PROFILE -> {
+                workProfileStatusFlow.value = WorkProfileStatus()
+                showToast("Work Profile tidak ditemukan")
+            }
+            SystemRepository.WorkProfileToggleResult.FAILED -> {
+                showToast("Tidak dapat mengubah status Work Profile saat ini")
+            }
+        }
+    }
+
     private fun computeDefaultStartSeed(apps: List<InstalledApp>): List<String> {
+        val personalApps = apps.filterNot { it.isWorkProfile }
         val preferredKeywords = listOf(
             "chrome", "browser", "messages", "dialer", "phone", "contacts",
             "camera", "gallery", "photos", "settings", "vending", "play",
             "calendar", "clock", "calculator", "gmail", "mail", "maps", "youtube"
         )
         val prioritized = preferredKeywords.mapNotNull { kw ->
-            apps.firstOrNull {
+            personalApps.firstOrNull {
                 it.packageName.lowercase().contains(kw) || it.label.lowercase().contains(kw)
-            }?.packageName
+            }?.appKey
         }.distinct()
-        val combined = (prioritized + apps.map { it.packageName }).distinct()
+        val combined = (prioritized + personalApps.map { it.appKey }).distinct()
         return combined.take(12)
     }
 
     private fun computeDefaultTaskbarSeed(apps: List<InstalledApp>): List<String> {
+        val personalApps = apps.filterNot { it.isWorkProfile }
         val preferredKeywords = listOf("chrome", "browser", "dialer", "phone", "messages", "camera", "vending")
         val prioritized = preferredKeywords.mapNotNull { kw ->
-            apps.firstOrNull {
+            personalApps.firstOrNull {
                 it.packageName.lowercase().contains(kw) || it.label.lowercase().contains(kw)
-            }?.packageName
+            }?.appKey
         }.distinct()
-        return (prioritized + apps.map { it.packageName }).distinct().take(4)
+        return (prioritized + personalApps.map { it.appKey }).distinct().take(4)
     }
 
     private fun buildDesktopShortcuts(
         prefs: LauncherPreferences,
-        appByPkg: Map<String, InstalledApp>
+        appByKey: Map<String, InstalledApp>
     ): List<DesktopShortcut> {
         val defaults = listOf(
             DesktopShortcut("sys_this_pc", "This PC", ShortcutKind.THIS_PC),
@@ -326,13 +366,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             DesktopShortcut("sys_recycle_bin", "Recycle Bin", ShortcutKind.RECYCLE_BIN)
         ).filterNot { prefs.hiddenDefaultShortcuts.contains(it.id) }
 
-        val userApps = prefs.desktopAppPackages.mapNotNull { pkg ->
-            appByPkg[pkg]?.let { app ->
+        val userApps = prefs.desktopAppPackages.mapNotNull { key ->
+            appByKey[key]?.let { app ->
                 DesktopShortcut(
-                    id = "app_$pkg",
+                    id = "app_$key",
                     label = app.label,
                     kind = ShortcutKind.APP,
-                    packageName = pkg,
+                    packageName = key,
                     app = app
                 )
             }
@@ -353,7 +393,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun reorderDesktopShortcuts(fromId: String, toId: String) {
-        val currentShortcuts = buildDesktopShortcuts(uiState.value.preferences, installedAppsFlow.value.associateBy { it.packageName })
+        val currentShortcuts = buildDesktopShortcuts(uiState.value.preferences, installedAppsFlow.value.associateBy { it.appKey })
         val currentIds = currentShortcuts.map { it.id }.toMutableList()
         val fromIdx = currentIds.indexOf(fromId)
         val toIdx = currentIds.indexOf(toId)
@@ -508,10 +548,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun launchApp(app: InstalledApp) {
+        if (app.isWorkProfile && workProfileStatusFlow.value.isPaused) {
+            showToast("Work Profile sedang dijeda — aktifkan kembali di tab Work untuk membuka ${app.label}")
+            return
+        }
         closeAllPanels()
         if (systemRepo.launchApp(app)) {
             viewModelScope.launch {
-                prefsRepo.recordRecentApp(app.packageName)
+                prefsRepo.recordRecentApp(app.appKey)
             }
         } else {
             showToast("Unable to open ${app.label}")
@@ -749,6 +793,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun toggleFlashlight() {
         val active = systemRepo.toggleFlashlight()
         telemetryFlow.value = systemRepo.readCurrentTelemetry().copy(isFlashlightOn = active)
+    }
+
+    fun openAppInfo(app: InstalledApp) {
+        dismissContextMenu()
+        systemRepo.openAppInfo(app)
     }
 
     fun openAppInfo(packageName: String) {

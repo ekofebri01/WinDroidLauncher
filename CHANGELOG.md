@@ -4,6 +4,19 @@ Semua perubahan penting pada proyek **Win11 Launcher** didokumentasikan di file 
 
 Format changelog mengacu pada [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] - 2026-12-30
+
+### Added
+- **Dukungan Aplikasi Work Profile (`SystemRepository`, `LauncherViewModel`, `Win11StartMenuAllApps`, `Win11Icons`)**
+  - Deteksi aplikasi Work Profile secara *real-time* menggunakan `LauncherApps` dan `UserManager` lengkap dengan lencana koper standar Android pada ikon aplikasi.
+  - Tab segmen terpisah **Personal | Work** di layar **All apps** Start Menu (tampil otomatis saat Work Profile terdeteksi) dengan dukungan penuh mode tampilan **List / Grid / Category**.
+  - Indikator status serta tombol **Pause / Turn on** untuk mode jeda (*Quiet Mode*) Work Profile (Android 9+ sebagai Home default), lengkap dengan efek redup pada ikon aplikasi kerja saat terjeda.
+  - Kunci identitas unik berbasis profil (`appKey`) yang kompatibel ke belakang sehingga aplikasi kembar di profil Personal dan Work dapat di-*pin* ke Start Menu, Taskbar, dan Desktop secara mandiri tanpa bentrok.
+- **Otomatisasi Rilis GitHub Saat Push (`android-release.yml`)**
+  - Setiap push ke branch utama (`main`/`master`) otomatis memeriksa apakah `versionName` sudah memiliki Release; jika belum, APK bertanda tangan langsung di-build dan diterbitkan sebagai **Latest Release** dengan tag `v<versionName>`.
+- **Build Release APK v1.1.2**
+  - Menaikkan versi ke `1.1.2` (`versionCode = 7`).
+
 ## [1.1.1] - 2026-12-30
 
 ### Fixed

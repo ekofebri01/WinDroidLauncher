@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -594,12 +595,24 @@ fun Win11NotificationBellIcon(
     }
 }
 
+val LocalWorkProfilePaused = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 fun AppIconImage(
     app: InstalledApp,
     size: Dp,
     modifier: Modifier = Modifier
 ) {
+    val isPausedWork = app.isWorkProfile && LocalWorkProfilePaused.current
+    val colorFilter = remember(isPausedWork) {
+        if (isPausedWork) {
+            val matrix = androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0.1f) }
+            androidx.compose.ui.graphics.ColorFilter.colorMatrix(matrix)
+        } else {
+            null
+        }
+    }
+    val iconAlpha = if (isPausedWork) 0.52f else 1f
     if (app.icon != null) {
         Image(
             bitmap = app.icon,
@@ -607,14 +620,16 @@ fun AppIconImage(
             modifier = modifier
                 .size(size)
                 .clip(RoundedCornerShape(10.dp)),
-            contentScale = ContentScale.Fit
+            contentScale = ContentScale.Fit,
+            alpha = iconAlpha,
+            colorFilter = colorFilter
         )
     } else {
         Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
             androidx.compose.material3.Icon(
                 imageVector = Icons.Rounded.Apps,
                 contentDescription = app.label,
-                tint = Color(0xFF60CDFF),
+                tint = if (isPausedWork) Color(0xFF8A8A8A) else Color(0xFF60CDFF),
                 modifier = Modifier.fillMaxSize(0.8f)
             )
         }

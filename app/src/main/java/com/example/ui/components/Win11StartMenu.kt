@@ -98,6 +98,9 @@ fun Win11StartMenu(
     onHomeSettingsClick: () -> Unit,
     fallbackHomeLabel: String? = null,
     onSwitchToSystemHome: () -> Unit = {},
+    hasWorkProfile: Boolean = false,
+    isWorkProfilePaused: Boolean = false,
+    onToggleWorkProfilePaused: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val winColors = LocalWin11Colors.current
@@ -244,7 +247,10 @@ fun Win11StartMenu(
                                 onViewModeChange = { allAppsViewMode = it },
                                 onBackClick = { onToggleAllApps(false) },
                                 onAppClick = onAppClick,
-                                onAppLongPress = onAppLongPress
+                                onAppLongPress = onAppLongPress,
+                                hasWorkProfile = hasWorkProfile,
+                                isWorkProfilePaused = isWorkProfilePaused,
+                                onToggleWorkProfilePaused = onToggleWorkProfilePaused
                             )
                             else -> PinnedAndRecommendedPane(
                                 pinnedApps = pinnedApps,
@@ -422,7 +428,7 @@ private fun PinnedAndRecommendedPane(
             add(StartPinnedEntry.BuiltIn("builtin_settings", "Settings", DesktopWindowType.SETTINGS_PERSONALIZE))
             add(StartPinnedEntry.BuiltIn("builtin_apps", "Apps", DesktopWindowType.RECYCLE_BIN_APPS))
             pinnedApps.forEach { app ->
-                add(StartPinnedEntry.UserApp("app_${app.packageName}_${app.activityName}", app.label, app))
+                add(StartPinnedEntry.UserApp("app_${app.appKey}_${app.activityName}", app.label, app))
             }
         }
     }
@@ -855,7 +861,7 @@ private fun SearchResultsPane(
                     }
                 }
             } else {
-                items(appResults, key = { "${it.packageName}/${it.activityName}" }) { app ->
+                items(appResults, key = { "${it.appKey}/${it.activityName}" }) { app ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

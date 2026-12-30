@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -23,7 +24,12 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.os.StatFs
+import android.os.UserHandle
+import android.os.UserManager
 import android.provider.Settings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -31,6 +37,7 @@ import androidx.core.content.ContextCompat
 import com.example.model.HomeLauncherStatus
 import com.example.model.InstalledApp
 import com.example.model.SystemTelemetry
+import com.example.model.WorkProfileStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +54,18 @@ class SystemRepository(private val context: Context) {
         context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     private val cameraManager =
         context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+    private val launcherApps =
+        context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+    private val userManager =
+        context.getSystemService(Context.USER_SERVICE) as? UserManager
+
+    enum class WorkProfileToggleResult {
+        SUCCESS,
+        REQUIRES_DEFAULT_HOME,
+        UNSUPPORTED_API,
+        NO_WORK_PROFILE,
+        FAILED
+    }
 
     private var torchCameraId: String? = null
     private var torchEnabled = false
@@ -60,7 +79,95 @@ class SystemRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun resolveUserHandleBySerial(serial: Long): UserHandle? {
+        val um = userManager ?: return null
+        return runCatching {
+            um.userProfiles.firstOrNull { um.getSerialNumberForUser(it) == serial }
+        }.getOrNull()
+    }
+
+    private fun findWorkProfileHandle(): UserHandle? {
+        val um = userManager ?: return null
+        val myHandle = Process.myUserHandle()
+        return runCatching {
+            um.userProfiles.firstOrNull { it != myHandle }
+        }.getOrNull()
+    }
+
+    fun readWorkProfileStatus(): WorkProfileStatus {
+        val um = userManager ?: return WorkProfileStatus()
+        val workHandle = findWorkProfileHandle() ?: return WorkProfileStatus()
+        val isPaused = runCatching { um.isQuietModeEnabled(workHandle) }.getOrDefault(false)
+        val serial = runCatching { um.getSerialNumberForUser(workHandle) }.getOrNull()
+        return WorkProfileStatus(
+            hasWorkProfile = true,
+            isPaused = isPaused,
+            workProfileSerial = serial
+        )
+    }
+
+    fun requestWorkProfilePaused(pause: Boolean): WorkProfileToggleResult {
+        val um = userManager ?: return WorkProfileToggleResult.NO_WORK_PROFILE
+        val workHandle = findWorkProfileHandle() ?: return WorkProfileToggleResult.NO_WORK_PROFILE
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return WorkProfileToggleResult.UNSUPPORTED_API
+        }
+        return try {
+            val handled = um.requestQuietModeEnabled(pause, workHandle)
+            if (handled) WorkProfileToggleResult.SUCCESS else WorkProfileToggleResult.REQUIRES_DEFAULT_HOME
+        } catch (_: SecurityException) {
+            WorkProfileToggleResult.REQUIRES_DEFAULT_HOME
+        } catch (_: Exception) {
+            WorkProfileToggleResult.FAILED
+        }
+    }
+
     suspend fun loadInstalledApps(): List<InstalledApp> = withContext(Dispatchers.IO) {
+        val selfPackage = context.packageName
+        val la = launcherApps
+        val um = userManager
+        val profiles = runCatching { um?.userProfiles.orEmpty() }.getOrDefault(emptyList())
+
+        if (la != null && um != null && profiles.isNotEmpty()) {
+            val myHandle = Process.myUserHandle()
+            val collected = mutableListOf<InstalledApp>()
+            for (profile in profiles) {
+                val isWork = profile != myHandle
+                val serial = runCatching { um.getSerialNumberForUser(profile) }.getOrDefault(0L)
+                val activityInfos = runCatching {
+                    la.getActivityList(null, profile)
+                }.getOrDefault(emptyList())
+                for (info in activityInfos) {
+                    val component = info.componentName
+                    val pkg = component.packageName
+                    if (!isWork && pkg == selfPackage) continue
+                    val label = info.label?.toString()?.trim().orEmpty().ifEmpty { pkg }
+                    val icon = runCatching {
+                        val drawable = runCatching { info.getBadgedIcon(0) }
+                            .getOrElse { info.getIcon(0) }
+                        drawableToImageBitmap(drawable)
+                    }.getOrNull()
+                    val isSystem = (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    collected.add(
+                        InstalledApp(
+                            packageName = pkg,
+                            activityName = component.className,
+                            label = label,
+                            icon = icon,
+                            isSystemApp = isSystem,
+                            isWorkProfile = isWork,
+                            userSerialNumber = serial
+                        )
+                    )
+                }
+            }
+            if (collected.isNotEmpty()) {
+                return@withContext collected
+                    .distinctBy { "${it.appKey}/${it.activityName}" }
+                    .sortedBy { it.label.lowercase() }
+            }
+        }
+
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
@@ -74,7 +181,6 @@ class SystemRepository(private val context: Context) {
             packageManager.queryIntentActivities(launcherIntent, 0)
         }
 
-        val selfPackage = context.packageName
         resolveInfos
             .asSequence()
             .filter { it.activityInfo.packageName != selfPackage }
@@ -106,16 +212,60 @@ class SystemRepository(private val context: Context) {
                 trySend(Unit)
             }
         }
-        val filter = IntentFilter().apply {
+        val pkgFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         }
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val profileFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_MANAGED_PROFILE_ADDED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
+            addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
+            }
+        }
+        ContextCompat.registerReceiver(context, receiver, pkgFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(context, receiver, profileFilter, ContextCompat.RECEIVER_EXPORTED)
+
+        val laCallback = object : LauncherApps.Callback() {
+            override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
+                trySend(Unit)
+            }
+            override fun onPackageAdded(packageName: String?, user: UserHandle?) {
+                trySend(Unit)
+            }
+            override fun onPackageChanged(packageName: String?, user: UserHandle?) {
+                trySend(Unit)
+            }
+            override fun onPackagesAvailable(
+                packageNames: Array<out String>?,
+                user: UserHandle?,
+                replacing: Boolean
+            ) {
+                trySend(Unit)
+            }
+            override fun onPackagesUnavailable(
+                packageNames: Array<out String>?,
+                user: UserHandle?,
+                replacing: Boolean
+            ) {
+                trySend(Unit)
+            }
+        }
+        val registeredCallback = runCatching {
+            launcherApps?.registerCallback(laCallback, Handler(Looper.getMainLooper()))
+            true
+        }.getOrDefault(false)
+
         awaitClose {
             runCatching { context.unregisterReceiver(receiver) }
+            if (registeredCallback) {
+                runCatching { launcherApps?.unregisterCallback(laCallback) }
+            }
         }
     }
 
@@ -261,10 +411,19 @@ class SystemRepository(private val context: Context) {
     }
 
     fun launchApp(app: InstalledApp): Boolean {
+        val component = ComponentName(app.packageName, app.activityName)
+        if (app.isWorkProfile) {
+            val la = launcherApps ?: return false
+            val targetHandle = resolveUserHandleBySerial(app.userSerialNumber) ?: findWorkProfileHandle() ?: return false
+            return runCatching {
+                la.startMainActivity(component, targetHandle, null, null)
+                true
+            }.getOrDefault(false)
+        }
         return runCatching {
             val intent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
-                component = ComponentName(app.packageName, app.activityName)
+                this.component = component
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             }
             context.startActivity(intent)
@@ -296,6 +455,25 @@ class SystemRepository(private val context: Context) {
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    fun openAppInfo(app: InstalledApp) {
+        if (app.isWorkProfile) {
+            val la = launcherApps
+            val targetHandle = resolveUserHandleBySerial(app.userSerialNumber) ?: findWorkProfileHandle()
+            if (la != null && targetHandle != null) {
+                runCatching {
+                    la.startAppDetailsActivity(
+                        ComponentName(app.packageName, app.activityName),
+                        targetHandle,
+                        null,
+                        null
+                    )
+                }
+                return
+            }
+        }
+        openAppInfo(app.packageName)
     }
 
     fun openAppInfo(packageName: String) {

@@ -34,9 +34,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material.icons.rounded.WorkOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +67,11 @@ enum class StartAllAppsViewMode {
     CATEGORY
 }
 
+enum class StartAppsProfileTab {
+    PERSONAL,
+    WORK
+}
+
 private data class StartAppCategoryGroup(
     val name: String,
     val apps: List<InstalledApp>
@@ -75,11 +85,21 @@ fun Win11AllAppsPane(
     onViewModeChange: (StartAllAppsViewMode) -> Unit,
     onBackClick: () -> Unit,
     onAppClick: (InstalledApp) -> Unit,
-    onAppLongPress: (InstalledApp) -> Unit
+    onAppLongPress: (InstalledApp) -> Unit,
+    hasWorkProfile: Boolean = false,
+    isWorkProfilePaused: Boolean = false,
+    onToggleWorkProfilePaused: () -> Unit = {}
 ) {
     val winColors = LocalWin11Colors.current
     var selectedCategory by remember { mutableStateOf<String?>(null) }
-    val categories = remember(apps) { classifyAppsIntoCategories(apps) }
+    var activeProfileTab by remember { mutableStateOf(StartAppsProfileTab.PERSONAL) }
+
+    val personalApps = remember(apps) { apps.filterNot { it.isWorkProfile } }
+    val workApps = remember(apps) { apps.filter { it.isWorkProfile } }
+    val showWorkTabs = hasWorkProfile || workApps.isNotEmpty()
+    val effectiveTab = if (showWorkTabs) activeProfileTab else StartAppsProfileTab.PERSONAL
+    val profileApps = if (effectiveTab == StartAppsProfileTab.WORK) workApps else personalApps
+    val categories = remember(profileApps) { classifyAppsIntoCategories(profileApps) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header Row: All / Category Title + View Mode Switcher (List / Grid / Category) + Back
@@ -103,7 +123,7 @@ fun Win11AllAppsPane(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "(${if (selectedCategory != null) categories.firstOrNull { it.name == selectedCategory }?.apps?.size ?: 0 else apps.size})",
+                    text = "(${if (selectedCategory != null) categories.firstOrNull { it.name == selectedCategory }?.apps?.size ?: 0 else profileApps.size})",
                     style = MaterialTheme.typography.labelSmall,
                     color = winColors.textSecondary
                 )
@@ -180,20 +200,107 @@ fun Win11AllAppsPane(
             }
         }
 
+        // Personal | Work segmented tab bar (shown only when a Work Profile is present)
+        if (showWorkTabs && selectedCategory == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(winColors.cardSurface.copy(alpha = if (winColors.isDark) 0.45f else 0.72f))
+                    .border(1.dp, winColors.subtleBorder, RoundedCornerShape(8.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StartProfileTabButton(
+                    label = "Personal",
+                    count = personalApps.size,
+                    active = effectiveTab == StartAppsProfileTab.PERSONAL,
+                    testTag = "start_all_apps_tab_personal",
+                    onClick = {
+                        activeProfileTab = StartAppsProfileTab.PERSONAL
+                        selectedCategory = null
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                StartProfileTabButton(
+                    label = "Work",
+                    count = workApps.size,
+                    active = effectiveTab == StartAppsProfileTab.WORK,
+                    testTag = "start_all_apps_tab_work",
+                    onClick = {
+                        activeProfileTab = StartAppsProfileTab.WORK
+                        selectedCategory = null
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Work Profile Paused / Active Banner with Toggle
+        if (effectiveTab == StartAppsProfileTab.WORK && showWorkTabs) {
+            WorkProfileStatusBanner(
+                isPaused = isWorkProfilePaused,
+                onTogglePaused = onToggleWorkProfilePaused,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            )
+        }
+
         // Animated content across List / Grid / Category (and category drill-down)
         val activeCategoryGroup = selectedCategory?.let { name -> categories.firstOrNull { it.name == name } }
         AnimatedContent(
-            targetState = Pair(viewMode, activeCategoryGroup?.name),
+            targetState = Triple(effectiveTab, viewMode, activeCategoryGroup?.name),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "all_apps_mode"
-        ) { (mode, catName) ->
+        ) { (tab, mode, catName) ->
             val displayApps = if (catName != null) {
                 categories.firstOrNull { it.name == catName }?.apps.orEmpty()
             } else {
-                apps
+                profileApps
             }
 
             when {
+                tab == StartAppsProfileTab.WORK && displayApps.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isWorkProfilePaused) Icons.Rounded.WorkOff else Icons.Rounded.Work,
+                                contentDescription = null,
+                                tint = winColors.textSecondary,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Text(
+                                text = if (isWorkProfilePaused) {
+                                    "Work apps are paused"
+                                } else {
+                                    "No work apps detected"
+                                },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = winColors.textPrimary
+                            )
+                            Text(
+                                text = if (isWorkProfilePaused) {
+                                    "Tap Turn on above to resume your Work Profile."
+                                } else {
+                                    "Apps installed in your Work Profile will appear here."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = winColors.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
                 catName != null || mode == StartAllAppsViewMode.GRID -> {
                     AllAppsGridView(
                         apps = displayApps,
@@ -221,6 +328,148 @@ fun Win11AllAppsPane(
 }
 
 @Composable
+private fun StartProfileTabButton(
+    label: String,
+    count: Int,
+    active: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val winColors = LocalWin11Colors.current
+    Row(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                if (active) winColors.explorerNavActive else Color.Transparent
+            )
+            .border(
+                width = if (active) 1.dp else 0.dp,
+                color = if (active) winColors.accent.copy(alpha = 0.45f) else Color.Transparent,
+                shape = RoundedCornerShape(6.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (label == "Work") {
+            Icon(
+                imageVector = Icons.Rounded.Work,
+                contentDescription = null,
+                tint = if (active) winColors.accent else winColors.textSecondary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (active) winColors.textPrimary else winColors.textSecondary,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) winColors.accent else winColors.textSecondary.copy(alpha = 0.78f),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun WorkProfileStatusBanner(
+    isPaused: Boolean,
+    onTogglePaused: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val winColors = LocalWin11Colors.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (isPaused) winColors.accent.copy(alpha = 0.14f)
+                else winColors.cardSurface.copy(alpha = if (winColors.isDark) 0.48f else 0.76f)
+            )
+            .border(
+                width = 1.dp,
+                color = if (isPaused) winColors.accent.copy(alpha = 0.4f) else winColors.subtleBorder,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = if (isPaused) Icons.Rounded.WorkOff else Icons.Rounded.Work,
+                contentDescription = null,
+                tint = if (isPaused) winColors.accent else winColors.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column {
+                Text(
+                    text = if (isPaused) "Work apps paused" else "Work apps active",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = winColors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isPaused) "Turn on to use work apps" else "Pause to silence work apps",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = winColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Row(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(6.dp))
+                .background(
+                    if (isPaused) winColors.accent
+                    else winColors.cardSurface.copy(alpha = 0.85f)
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (isPaused) Color.Transparent else winColors.subtleBorder,
+                    shape = RoundedCornerShape(6.dp)
+                )
+                .clickable(onClick = onTogglePaused)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("start_work_profile_toggle"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                contentDescription = null,
+                tint = if (isPaused) Color.White else winColors.textPrimary,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = if (isPaused) "Turn on" else "Pause",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (isPaused) Color.White else winColors.textPrimary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun AllAppsModeIconBtn(
     icon: ImageVector,
     contentDescription: String,
@@ -231,6 +480,7 @@ private fun AllAppsModeIconBtn(
     val winColors = LocalWin11Colors.current
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(width = 26.dp, height = 24.dp)
             .clip(RoundedCornerShape(4.dp))
             .background(if (active) winColors.explorerNavActive else Color.Transparent)
@@ -276,7 +526,7 @@ private fun AllAppsAlphabeticalListView(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
-            items(groupApps, key = { "${it.packageName}/${it.activityName}" }) { app ->
+            items(groupApps, key = { "${it.appKey}/${it.activityName}" }) { app ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -321,7 +571,7 @@ private fun AllAppsGridView(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(bottom = 8.dp)
         ) {
-            items(sorted, key = { "${it.packageName}/${it.activityName}" }) { app ->
+            items(sorted, key = { "${it.appKey}/${it.activityName}" }) { app ->
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))

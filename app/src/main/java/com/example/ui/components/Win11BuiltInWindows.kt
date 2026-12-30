@@ -884,7 +884,7 @@ fun AppManagerWindowContent(
     desktopPackages: List<String>,
     onLaunchApp: (InstalledApp) -> Unit,
     onToggleDesktop: (String) -> Unit,
-    onOpenAppInfo: (String) -> Unit
+    onOpenAppInfo: (InstalledApp) -> Unit
 ) {
     val winColors = LocalWin11Colors.current
     var filter by remember { mutableStateOf("") }
@@ -903,8 +903,8 @@ fun AppManagerWindowContent(
         )
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(filtered, key = { "${it.packageName}/${it.activityName}" }) { app ->
-                val isOnDesktop = desktopPackages.contains(app.packageName)
+            items(filtered, key = { "${it.appKey}/${it.activityName}" }) { app ->
+                val isOnDesktop = desktopPackages.contains(app.appKey)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -933,7 +933,7 @@ fun AppManagerWindowContent(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { onToggleDesktop(app.packageName) }) {
+                    IconButton(onClick = { onToggleDesktop(app.appKey) }) {
                         Icon(
                             Icons.Rounded.PushPin,
                             contentDescription = "Add or remove from Desktop",
@@ -941,7 +941,7 @@ fun AppManagerWindowContent(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = { onOpenAppInfo(app.packageName) }) {
+                    IconButton(onClick = { onOpenAppInfo(app) }) {
                         Icon(
                             Icons.Rounded.Info,
                             contentDescription = "App info & uninstall",

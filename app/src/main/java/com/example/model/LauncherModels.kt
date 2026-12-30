@@ -10,7 +10,23 @@ data class InstalledApp(
     val activityName: String,
     val label: String,
     val icon: ImageBitmap?,
-    val isSystemApp: Boolean = false
+    val isSystemApp: Boolean = false,
+    val isWorkProfile: Boolean = false,
+    val userSerialNumber: Long = 0L
+) {
+    /**
+     * Backward-compatible unique key: Personal apps stay as bare packageName so existing
+     * DataStore pins remain valid, while Work Profile apps are namespaced by profile serial.
+     */
+    val appKey: String
+        get() = if (isWorkProfile) "work:${userSerialNumber}:${packageName}" else packageName
+}
+
+@Immutable
+data class WorkProfileStatus(
+    val hasWorkProfile: Boolean = false,
+    val isPaused: Boolean = false,
+    val workProfileSerial: Long? = null
 )
 
 enum class ShortcutKind {

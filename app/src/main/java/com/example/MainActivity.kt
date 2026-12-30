@@ -407,6 +407,9 @@ private fun Win11DesktopRoot(
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.ui.components.LocalWorkProfilePaused provides state.workProfileStatus.isPaused
+    ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Desktop Wallpaper Layer
         WallpaperBackground(
@@ -694,7 +697,10 @@ private fun Win11DesktopRoot(
                             }
                         },
                         fallbackHomeLabel = fallbackHomeApp?.label,
-                        onSwitchToSystemHome = { viewModel.launchFallbackHomeLauncher(fallbackHomeApp) }
+                        onSwitchToSystemHome = { viewModel.launchFallbackHomeLauncher(fallbackHomeApp) },
+                        hasWorkProfile = state.workProfileStatus.hasWorkProfile,
+                        isWorkProfilePaused = state.workProfileStatus.isPaused,
+                        onToggleWorkProfilePaused = { viewModel.toggleWorkProfilePaused() }
                     )
                 }
 
@@ -893,6 +899,7 @@ private fun Win11DesktopRoot(
                 onUnlock = { viewModel.unlockScreen() }
             )
         }
+    }
     }
 }
 
