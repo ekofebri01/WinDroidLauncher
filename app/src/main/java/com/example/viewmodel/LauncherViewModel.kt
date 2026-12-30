@@ -12,17 +12,20 @@ import com.example.data.LauncherPreferencesRepository
 import com.example.data.SystemRepository
 import com.example.model.ActivePanel
 import com.example.model.AppWidgetItem
+import com.example.model.BluetoothScanState
 import com.example.model.ContextMenuRequest
 import com.example.model.DesktopIconSize
 import com.example.model.DesktopShortcut
 import com.example.model.DesktopWidget
 import com.example.model.DesktopWindowState
 import com.example.model.DesktopWindowType
+import com.example.model.DisplayOrientationMode
 import com.example.model.GitHubUpdateState
 import com.example.model.GitHubUpdateStatus
 import com.example.model.HomeLauncherStatus
 import com.example.model.InAppUpdateStage
 import com.example.model.InstalledApp
+import com.example.model.RingerModeOption
 import com.example.model.WorkProfileStatus
 import com.example.model.LauncherPreferences
 import com.example.model.ShortcutKind
@@ -32,6 +35,10 @@ import com.example.model.TaskbarIconSize
 import com.example.model.TaskbarSearchMode
 import com.example.model.TaskbarStyle
 import com.example.model.WallpaperOption
+import com.example.model.WifiScanState
+import com.example.model.Win11SettingsSection
+import com.example.model.Win11SettingsSubPage
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -71,7 +79,10 @@ data class LauncherUiState(
     val showWidgetPickerDialog: Boolean = false,
     val availableWidgets: List<AppWidgetItem> = emptyList(),
     val isLoadingWidgets: Boolean = false,
-    val editingWidgetId: Int? = null
+    val editingWidgetId: Int? = null,
+    val activeSettingsSection: Win11SettingsSection = Win11SettingsSection.SYSTEM,
+    val activeSettingsSubPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE,
+    val settingsBackStack: List<Win11SettingsSection> = emptyList()
 )
 
 sealed interface PendingWidgetAction {
@@ -110,6 +121,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _pendingWidgetAction = MutableStateFlow<PendingWidgetAction?>(null)
     val pendingWidgetAction: StateFlow<PendingWidgetAction?> = _pendingWidgetAction
 
+    private val _wifiScanState = MutableStateFlow(WifiScanState())
+    val wifiScanState: StateFlow<WifiScanState> = _wifiScanState
+
+    private val _bluetoothScanState = MutableStateFlow(BluetoothScanState())
+    val bluetoothScanState: StateFlow<BluetoothScanState> = _bluetoothScanState
+
+    private var wifiScanJob: Job? = null
+    private var bluetoothDiscoveryJob: Job? = null
+    private var torchSosJob: Job? = null
+
     private val availableWidgetsFlow = MutableStateFlow<List<AppWidgetItem>>(emptyList())
     private val isLoadingWidgetsFlow = MutableStateFlow(false)
 
@@ -128,7 +149,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val showSafeHomeDialog: Boolean = false,
         val toastMessage: String? = null,
         val showWidgetPickerDialog: Boolean = false,
-        val editingWidgetId: Int? = null
+        val editingWidgetId: Int? = null,
+        val activeSettingsSection: Win11SettingsSection = Win11SettingsSection.SYSTEM,
+        val activeSettingsSubPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE,
+        val settingsBackStack: List<Win11SettingsSection> = emptyList()
     )
 
     private val clockFlow: StateFlow<Long> = flow {
@@ -209,7 +233,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             showWidgetPickerDialog = interaction.showWidgetPickerDialog,
             availableWidgets = widgets,
             isLoadingWidgets = isLoadingWidgets,
-            editingWidgetId = interaction.editingWidgetId
+            editingWidgetId = interaction.editingWidgetId,
+            activeSettingsSection = interaction.activeSettingsSection,
+            activeSettingsSubPage = interaction.activeSettingsSubPage,
+            settingsBackStack = interaction.settingsBackStack
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LauncherUiState())
 
@@ -283,6 +310,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        stopWifiScan()
+        stopBluetoothDiscovery()
+        stopTorchSos()
         apkInstaller.dispose()
     }
 
@@ -407,8 +437,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun togglePanel(panel: ActivePanel) {
+        var openingQuickSettings = false
         uiInteractionFlow.update { current ->
             val next = if (current.activePanel == panel) ActivePanel.NONE else panel
+            openingQuickSettings = next == ActivePanel.QUICK_SETTINGS
             current.copy(
                 activePanel = next,
                 searchQuery = if (next == ActivePanel.START_MENU || next == ActivePanel.SEARCH) "" else current.searchQuery,
@@ -417,9 +449,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 contextMenu = null
             )
         }
+        if (openingQuickSettings) {
+            refreshTelemetry()
+            refreshWifiPermissionState()
+        } else {
+            stopWifiScan()
+            stopBluetoothDiscovery()
+            stopTorchSos()
+        }
     }
 
     fun closeAllPanels() {
+        stopWifiScan()
+        stopBluetoothDiscovery()
+        stopTorchSos()
         uiInteractionFlow.update {
             it.copy(
                 activePanel = ActivePanel.NONE,
@@ -452,7 +495,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         when (shortcut.kind) {
             ShortcutKind.THIS_PC -> openWindow(DesktopWindowType.THIS_PC)
             ShortcutKind.USER_FILES -> openWindow(DesktopWindowType.USER_FILES)
-            ShortcutKind.SETTINGS -> openWindow(DesktopWindowType.SETTINGS_PERSONALIZE)
+            ShortcutKind.SETTINGS -> openSettingsWindow(Win11SettingsSection.PERSONALIZATION)
             ShortcutKind.RECYCLE_BIN -> openWindow(DesktopWindowType.RECYCLE_BIN_APPS)
             ShortcutKind.BROWSER -> {
                 if (!systemRepo.openDefaultBrowser()) {
@@ -461,6 +504,102 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             ShortcutKind.APP -> shortcut.app?.let { launchApp(it) }
         }
+    }
+
+    fun openSettingsWindow(
+        section: Win11SettingsSection = Win11SettingsSection.SYSTEM,
+        subPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE
+    ) {
+        uiInteractionFlow.update { current ->
+            val existing = current.openWindows.firstOrNull { it.type == DesktopWindowType.SETTINGS_PERSONALIZE }
+            val updatedList = if (existing == null) {
+                current.openWindows + DesktopWindowState(type = DesktopWindowType.SETTINGS_PERSONALIZE)
+            } else {
+                current.openWindows.filterNot { it.type == DesktopWindowType.SETTINGS_PERSONALIZE } +
+                    existing.copy(isMinimized = false)
+            }
+            val nextStack = if (existing != null && !existing.isMinimized && current.activeSettingsSection != section) {
+                (current.settingsBackStack + current.activeSettingsSection).takeLast(12)
+            } else {
+                emptyList()
+            }
+            current.copy(
+                openWindows = updatedList,
+                activeWindowType = DesktopWindowType.SETTINGS_PERSONALIZE,
+                activePanel = ActivePanel.NONE,
+                contextMenu = null,
+                activeSettingsSection = section,
+                activeSettingsSubPage = subPage,
+                settingsBackStack = nextStack
+            )
+        }
+    }
+
+    fun selectSettingsSection(section: Win11SettingsSection) {
+        uiInteractionFlow.update { current ->
+            if (current.activeSettingsSection == section && current.activeSettingsSubPage == Win11SettingsSubPage.NONE) {
+                current
+            } else {
+                val updatedStack = if (current.activeSettingsSection != section) {
+                    (current.settingsBackStack + current.activeSettingsSection).takeLast(12)
+                } else {
+                    current.settingsBackStack
+                }
+                current.copy(
+                    activeSettingsSection = section,
+                    activeSettingsSubPage = Win11SettingsSubPage.NONE,
+                    settingsBackStack = updatedStack
+                )
+            }
+        }
+    }
+
+    fun navigateToSettingsSubPage(subPage: Win11SettingsSubPage) {
+        uiInteractionFlow.update { current ->
+            if (current.activeSettingsSection == Win11SettingsSection.SYSTEM &&
+                current.activeSettingsSubPage == subPage
+            ) {
+                current
+            } else {
+                val updatedStack = if (current.activeSettingsSection != Win11SettingsSection.SYSTEM) {
+                    (current.settingsBackStack + current.activeSettingsSection).takeLast(12)
+                } else {
+                    current.settingsBackStack
+                }
+                current.copy(
+                    activeSettingsSection = Win11SettingsSection.SYSTEM,
+                    activeSettingsSubPage = subPage,
+                    settingsBackStack = updatedStack
+                )
+            }
+        }
+    }
+
+    fun navigateSettingsBack(): Boolean {
+        var popped = false
+        uiInteractionFlow.update { current ->
+            when {
+                current.activeSettingsSubPage == Win11SettingsSubPage.ADVANCED_DISPLAY ||
+                    current.activeSettingsSubPage == Win11SettingsSubPage.GRAPHICS -> {
+                    popped = true
+                    current.copy(activeSettingsSubPage = Win11SettingsSubPage.DISPLAY)
+                }
+                current.activeSettingsSubPage == Win11SettingsSubPage.DISPLAY -> {
+                    popped = true
+                    current.copy(activeSettingsSubPage = Win11SettingsSubPage.NONE)
+                }
+                current.settingsBackStack.isNotEmpty() -> {
+                    popped = true
+                    current.copy(
+                        activeSettingsSection = current.settingsBackStack.last(),
+                        activeSettingsSubPage = Win11SettingsSubPage.NONE,
+                        settingsBackStack = current.settingsBackStack.dropLast(1)
+                    )
+                }
+                else -> current
+            }
+        }
+        return popped
     }
 
     fun openWindow(type: DesktopWindowType) {
@@ -770,8 +909,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setHideSystemNavBar(hide) }
     }
 
+    fun setNightLightEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setNightLightEnabled(enabled) }
+    }
+
+    fun setNightLightWarmth(warmth: Float) {
+        viewModelScope.launch { prefsRepo.setNightLightWarmth(warmth) }
+    }
+
+    fun setDisplayOrientation(mode: DisplayOrientationMode) {
+        viewModelScope.launch { prefsRepo.setDisplayOrientation(mode) }
+    }
+
     fun setUserName(name: String) {
         viewModelScope.launch { prefsRepo.setUserName(name) }
+    }
+
+    fun setUserAvatarUri(uri: String?) {
+        viewModelScope.launch { prefsRepo.setUserAvatarUri(uri) }
+        showToast(if (uri.isNullOrBlank()) "Account picture reset" else "Account picture updated")
+    }
+
+    fun openAndroidAccountsSettings() {
+        closeAllPanels()
+        if (!systemRepo.openAndroidAccountsSettings()) {
+            showToast("Unable to open device accounts settings")
+        }
+    }
+
+    fun signOutUser() {
+        val name = uiState.value.preferences.userName
+        lockScreen()
+        showToast("Signed out of $name")
     }
 
     fun toggleSortAlphabetically() {
@@ -780,19 +949,179 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         dismissContextMenu()
     }
 
+    fun refreshTelemetry() {
+        val currentSos = torchSosJob?.isActive == true
+        telemetryFlow.value = systemRepo.readCurrentTelemetry().copy(isTorchSosActive = currentSos)
+        refreshWifiPermissionState()
+    }
+
+    fun refreshWifiPermissionState() {
+        val hasPerm = systemRepo.hasLocationPermission()
+        val locEnabled = systemRepo.isLocationEnabled()
+        val cached = if (hasPerm) {
+            systemRepo.readCachedWifiNetworks(telemetryFlow.value.wifiDetails.ssid)
+        } else {
+            emptyList()
+        }
+        _wifiScanState.update {
+            it.copy(
+                hasLocationPermission = hasPerm,
+                isLocationEnabled = locEnabled,
+                networks = if (cached.isNotEmpty()) cached else it.networks
+            )
+        }
+    }
+
+    fun toggleWifiOrOpenPanel() {
+        val msg = systemRepo.toggleWifiOrOpenPanel()
+        if (msg != null) {
+            showToast(msg)
+        }
+        refreshTelemetry()
+    }
+
+    fun startWifiScan() {
+        val hasPerm = systemRepo.hasLocationPermission()
+        val locEnabled = systemRepo.isLocationEnabled()
+        _wifiScanState.update {
+            it.copy(hasLocationPermission = hasPerm, isLocationEnabled = locEnabled)
+        }
+        if (!hasPerm || !locEnabled) return
+        wifiScanJob?.cancel()
+        wifiScanJob = viewModelScope.launch {
+            systemRepo.observeWifiScan(telemetryFlow.value.wifiDetails.ssid).collect { (scanning, networks) ->
+                _wifiScanState.update {
+                    it.copy(
+                        isScanning = scanning,
+                        networks = networks,
+                        hasLocationPermission = true,
+                        isLocationEnabled = systemRepo.isLocationEnabled()
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopWifiScan() {
+        wifiScanJob?.cancel()
+        wifiScanJob = null
+        _wifiScanState.update { it.copy(isScanning = false) }
+    }
+
+    fun createBluetoothEnableIntent(): Intent = systemRepo.createBluetoothEnableIntent()
+
+    fun startBluetoothDiscovery() {
+        if (!systemRepo.hasBluetoothScanPermission()) {
+            refreshTelemetry()
+            return
+        }
+        bluetoothDiscoveryJob?.cancel()
+        _bluetoothScanState.update { it.copy(isScanning = true, discoveredDevices = emptyList()) }
+        bluetoothDiscoveryJob = viewModelScope.launch {
+            systemRepo.observeBluetoothDiscovery().collect { (scanning, device) ->
+                _bluetoothScanState.update { state ->
+                    val updated = if (device != null && state.discoveredDevices.none { it.address.equals(device.address, true) }) {
+                        state.discoveredDevices + device
+                    } else {
+                        state.discoveredDevices
+                    }
+                    state.copy(isScanning = scanning, discoveredDevices = updated)
+                }
+            }
+        }
+    }
+
+    fun stopBluetoothDiscovery() {
+        bluetoothDiscoveryJob?.cancel()
+        bluetoothDiscoveryJob = null
+        _bluetoothScanState.update { it.copy(isScanning = false) }
+    }
+
     fun setMediaVolume(level: Int) {
         systemRepo.setMediaVolume(level)
-        telemetryFlow.value = systemRepo.readCurrentTelemetry()
+        refreshTelemetry()
+    }
+
+    fun setRingVolume(level: Int) {
+        systemRepo.setRingVolume(level)
+        refreshTelemetry()
+    }
+
+    fun setAlarmVolume(level: Int) {
+        systemRepo.setAlarmVolume(level)
+        refreshTelemetry()
+    }
+
+    fun setRingerMode(mode: RingerModeOption) {
+        val ok = systemRepo.setRingerMode(mode)
+        if (!ok) {
+            showToast("Grant Do Not Disturb access to switch to Silent mode")
+            systemRepo.openNotificationPolicySettings()
+        }
+        refreshTelemetry()
+    }
+
+    fun setSystemBrightness(level: Int): Boolean {
+        val applied = systemRepo.setSystemBrightness(level)
+        if (applied) {
+            refreshTelemetry()
+        }
+        return applied
     }
 
     fun toggleMute() {
         systemRepo.toggleMute()
-        telemetryFlow.value = systemRepo.readCurrentTelemetry()
+        refreshTelemetry()
     }
 
     fun toggleFlashlight() {
+        stopTorchSos()
         val active = systemRepo.toggleFlashlight()
-        telemetryFlow.value = systemRepo.readCurrentTelemetry().copy(isFlashlightOn = active)
+        telemetryFlow.value = systemRepo.readCurrentTelemetry().copy(
+            isFlashlightOn = active,
+            isTorchSosActive = false
+        )
+    }
+
+    fun setTorchStrength(level: Int) {
+        val applied = systemRepo.setTorchStrength(level)
+        telemetryFlow.update { it.copy(torchStrength = applied) }
+    }
+
+    fun toggleTorchSos() {
+        if (torchSosJob?.isActive == true) {
+            stopTorchSos()
+            systemRepo.setTorchEnabled(false)
+            refreshTelemetry()
+            return
+        }
+        torchSosJob = viewModelScope.launch {
+            telemetryFlow.update { it.copy(isTorchSosActive = true) }
+            val pattern = longArrayOf(
+                200, 150, 200, 150, 200, 350,
+                550, 150, 550, 150, 550, 350,
+                200, 150, 200, 150, 200, 800
+            )
+            while (isActive) {
+                for (i in pattern.indices) {
+                    if (!isActive) break
+                    val on = i % 2 == 0
+                    systemRepo.setTorchEnabled(on)
+                    telemetryFlow.update { it.copy(isFlashlightOn = on, isTorchSosActive = true) }
+                    delay(pattern[i])
+                }
+            }
+        }
+    }
+
+    fun stopTorchSos() {
+        val wasActive = torchSosJob?.isActive == true
+        torchSosJob?.cancel()
+        torchSosJob = null
+        if (wasActive) {
+            systemRepo.setTorchEnabled(false)
+            telemetryFlow.update { it.copy(isFlashlightOn = false, isTorchSosActive = false) }
+        }
     }
 
     fun openAppInfo(app: InstalledApp) {
@@ -1066,10 +1395,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openHomeLauncherSettings() = systemRepo.openHomeLauncherSettings()
+    fun openWifiPanel() = systemRepo.openWifiPanel()
     fun openWifiSettings() = systemRepo.openWifiSettings()
     fun openBluetoothSettings() = systemRepo.openBluetoothSettings()
+    fun openLocationSettings() = systemRepo.openLocationSettings()
     fun openDisplaySettings() = systemRepo.openDisplaySettings()
+    fun openSoundSettings() = systemRepo.openSoundSettings()
+    fun openNotificationsSettings() = systemRepo.openNotificationsSettings()
+    fun openFocusDndSettings() = systemRepo.openNotificationPolicySettings()
+    fun openBatterySettings() = systemRepo.openBatterySettings()
+    fun openBatteryOptimizationSettings() = systemRepo.openBatteryOptimizationSettings()
+    fun openWriteSettingsPermission() = systemRepo.openWriteSettingsPermission()
     fun openStorageSettings() = systemRepo.openStorageSettings()
+    fun openCastSettings() = systemRepo.openCastSettings()
+    fun openAboutDeviceSettings() = systemRepo.openAboutDeviceSettings()
+    fun openInputKeyboardSettings() = systemRepo.openInputKeyboardSettings()
+    fun openCellularNetworkSettings() = systemRepo.openCellularNetworkSettings()
+    fun openAirplaneModeSettings() = systemRepo.openAirplaneModeSettings()
+    fun openHotspotTetheringSettings() = systemRepo.openHotspotTetheringSettings()
+    fun openVpnSettings() = systemRepo.openVpnSettings()
+    fun openAllAppsSettings() = systemRepo.openAllAppsSettings()
+    fun openDefaultAppsSettings() = systemRepo.openDefaultAppsSettings()
+    fun openDateTimeSettings() = systemRepo.openDateTimeSettings()
+    fun openLanguageRegionSettings() = systemRepo.openLanguageRegionSettings()
+    fun openAccessibilitySettings() = systemRepo.openAccessibilitySettings()
+    fun openCaptioningSettings() = systemRepo.openCaptioningSettings()
+    fun openSecuritySettings() = systemRepo.openSecuritySettings()
+    fun openPrivacySettings() = systemRepo.openPrivacySettings()
+    fun openSystemUpdateSettings() = systemRepo.openSystemUpdateSettings()
     fun openSystemSettings() = systemRepo.openSystemSettings()
     fun openDocumentFolder(mimeType: String) = systemRepo.openDocumentFolder(mimeType)
 

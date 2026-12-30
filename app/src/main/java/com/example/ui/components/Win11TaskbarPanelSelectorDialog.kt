@@ -176,7 +176,9 @@ fun Win11TaskbarPanelSettingsContent(
                         text = "$label ($dpVal)",
                         selected = preferences.taskbarHeightDp == dpVal,
                         onClick = { onSetTaskbarHeightDp(dpVal) },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("selector_height_preset_$dpVal")
                     )
                 }
             }

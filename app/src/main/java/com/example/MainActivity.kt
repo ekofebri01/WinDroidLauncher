@@ -1,7 +1,10 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -42,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -57,12 +61,14 @@ import com.example.data.DesktopWidgetManager
 import com.example.model.ActivePanel
 import com.example.model.DesktopShortcut
 import com.example.model.DesktopWindowType
+import com.example.model.DisplayOrientationMode
 import com.example.model.ExplorerLocation
 import com.example.model.GitHubUpdateStatus
 import com.example.model.ShortcutKind
 import com.example.model.WallpaperOption
+import com.example.model.Win11SettingsSection
+import com.example.model.Win11SettingsSubPage
 import com.example.ui.components.AppManagerWindowContent
-import com.example.ui.components.PersonalizeWindowContent
 import com.example.ui.components.SafeHomeChooserDialog
 import com.example.ui.components.ThisPcWindowContent
 import com.example.ui.components.UserFilesWindowContent
@@ -76,6 +82,8 @@ import com.example.ui.components.Win11HiddenTrayFlyout
 import com.example.ui.components.Win11InAppUpdateDialog
 import com.example.ui.components.Win11LockScreen
 import com.example.ui.components.Win11QuickSettingsFlyout
+import com.example.ui.components.Win11SettingsTitleBar
+import com.example.ui.components.Win11SettingsWindow
 import com.example.ui.components.Win11StartMenu
 import com.example.ui.components.Win11TaskViewFlyout
 import com.example.ui.components.Win11Taskbar
@@ -83,6 +91,7 @@ import com.example.ui.components.Win11TaskbarPanelSettingsContent
 import com.example.ui.components.Win11WidgetPickerDialog
 import com.example.ui.components.Win11WindowFrame
 import com.example.ui.theme.Win11LauncherTheme
+import com.example.ui.theme.WinNightLightAmber
 import com.example.viewmodel.FileExplorerViewModel
 import com.example.viewmodel.LauncherViewModel
 import com.example.viewmodel.PendingWidgetAction
@@ -130,6 +139,8 @@ class MainActivity : ComponentActivity() {
             val explorerToast by explorerViewModel.toastEvent.collectAsStateWithLifecycle()
             val installPrompt by viewModel.installPromptIntent.collectAsStateWithLifecycle()
             val pendingWidgetAction by viewModel.pendingWidgetAction.collectAsStateWithLifecycle()
+            val wifiScanState by viewModel.wifiScanState.collectAsStateWithLifecycle()
+            val bluetoothScanState by viewModel.bluetoothScanState.collectAsStateWithLifecycle()
             val context = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -173,6 +184,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val bluetoothEnableLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                viewModel.refreshTelemetry()
+            }
+
+            val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                viewModel.refreshTelemetry()
+            }
+
+            val wifiLocationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                viewModel.refreshWifiPermissionState()
+                if (granted) {
+                    viewModel.startWifiScan()
+                }
+            }
+
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
@@ -180,6 +212,7 @@ class MainActivity : ComponentActivity() {
                         Lifecycle.Event.ON_STOP -> viewModel.widgetManager.stopListening()
                         Lifecycle.Event.ON_RESUME -> {
                             viewModel.refreshHomeLauncherStatus()
+                            viewModel.refreshTelemetry()
                             viewModel.onResumeCheckInstallPermission()
                         }
                         else -> Unit
@@ -256,6 +289,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val avatarPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.PickVisualMedia()
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    viewModel.setUserAvatarUri(uri.toString())
+                }
+            }
+
             val mountFolderLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocumentTree()
             ) { treeUri: Uri? ->
@@ -293,6 +340,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Apply in-app Display orientation preference
+            LaunchedEffect(state.preferences.displayOrientation) {
+                requestedOrientation = when (state.preferences.displayOrientation) {
+                    DisplayOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    DisplayOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    DisplayOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    DisplayOrientationMode.REVERSE_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                }
+            }
+
             LaunchedEffect(state.toastMessage) {
                 state.toastMessage?.let { msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -327,6 +384,10 @@ class MainActivity : ComponentActivity() {
                         explorerState.activeTab.backStack.isNotEmpty() -> {
                         explorerViewModel.navigateBack()
                     }
+                    state.activeWindowType == DesktopWindowType.SETTINGS_PERSONALIZE &&
+                        (state.activeSettingsSubPage != Win11SettingsSubPage.NONE || state.settingsBackStack.isNotEmpty()) -> {
+                        viewModel.navigateSettingsBack()
+                    }
                     state.activeWindowType != null -> {
                         val active = state.activeWindowType
                         if (active != null) viewModel.minimizeWindow(active)
@@ -338,11 +399,18 @@ class MainActivity : ComponentActivity() {
             Win11LauncherTheme(darkTheme = state.preferences.isDarkTheme) {
                 Win11DesktopRoot(
                     state = state,
+                    wifiScanState = wifiScanState,
+                    bluetoothScanState = bluetoothScanState,
                     explorerState = explorerState,
                     viewModel = viewModel,
                     explorerViewModel = explorerViewModel,
                     onPickCustomWallpaper = {
                         photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onPickUserAvatar = {
+                        avatarPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
@@ -364,6 +432,53 @@ class MainActivity : ComponentActivity() {
                         }.onFailure {
                             viewModel.showToast("Tidak dapat membuka pengaturan izin sumber tidak dikenal")
                         }
+                    },
+                    onRequestLocationPermission = {
+                        wifiLocationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                    },
+                    onRequestBluetoothPermissions = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            bluetoothPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.BLUETOOTH_CONNECT,
+                                    Manifest.permission.BLUETOOTH_SCAN
+                                )
+                            )
+                        } else {
+                            wifiLocationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        }
+                    },
+                    onBluetoothToggleClick = {
+                        val bt = state.telemetry.bluetoothDetails
+                        if (!bt.hasAdapter) {
+                            viewModel.openBluetoothSettings()
+                        } else if (!bt.isEnabled) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !bt.hasPermission) {
+                                bluetoothPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.BLUETOOTH_CONNECT,
+                                        Manifest.permission.BLUETOOTH_SCAN
+                                    )
+                                )
+                            } else {
+                                runCatching {
+                                    bluetoothEnableLauncher.launch(viewModel.createBluetoothEnableIntent())
+                                }.onFailure {
+                                    viewModel.openBluetoothSettings()
+                                }
+                            }
+                        } else {
+                            viewModel.openBluetoothSettings()
+                        }
+                    },
+                    onBrightnessChange = { level ->
+                        val appliedSystem = viewModel.setSystemBrightness(level)
+                        if (!appliedSystem) {
+                            val clampedFraction = (level / 255f).coerceIn(0.05f, 1f)
+                            window.attributes = window.attributes.apply {
+                                screenBrightness = clampedFraction
+                            }
+                        }
                     }
                 )
             }
@@ -374,14 +489,21 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Win11DesktopRoot(
     state: com.example.viewmodel.LauncherUiState,
+    wifiScanState: com.example.model.WifiScanState,
+    bluetoothScanState: com.example.model.BluetoothScanState,
     explorerState: com.example.model.FileExplorerState,
     viewModel: LauncherViewModel,
     explorerViewModel: FileExplorerViewModel,
     onPickCustomWallpaper: () -> Unit,
+    onPickUserAvatar: () -> Unit,
     onMountDeviceFolder: () -> Unit,
     onImportFile: () -> Unit,
     onLaunchSystemHomeRole: () -> Unit,
-    onRequestUnknownSourcesPermission: () -> Unit
+    onRequestUnknownSourcesPermission: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onRequestBluetoothPermissions: () -> Unit,
+    onBluetoothToggleClick: () -> Unit,
+    onBrightnessChange: (Int) -> Unit
 ) {
     val prefs = state.preferences
     val fallbackHomeApp = state.homeLauncherStatus.otherHomeLaunchers.firstOrNull()
@@ -456,6 +578,7 @@ private fun Win11DesktopRoot(
                 state.openWindows.filterNot { it.isMinimized }.forEachIndexed { index, winState ->
                     androidx.compose.runtime.key(winState.type) {
                         val isExplorer = winState.type == DesktopWindowType.FILE_EXPLORER
+                        val isSettings = winState.type == DesktopWindowType.SETTINGS_PERSONALIZE
                         Win11WindowFrame(
                             windowState = winState,
                             isFocused = state.activeWindowType == winState.type,
@@ -465,8 +588,8 @@ private fun Win11DesktopRoot(
                             onToggleMaximize = { viewModel.toggleMaximizeWindow(winState.type) },
                             onClose = { viewModel.closeWindow(winState.type) },
                             useExplorerFrameColors = isExplorer,
-                            customTitleBar = if (isExplorer) {
-                                { dragModifier, captionButtons ->
+                            customTitleBar = when {
+                                isExplorer -> { dragModifier, captionButtons ->
                                     Win11ExplorerTabStrip(
                                         tabs = explorerState.tabs,
                                         activeTabIndex = explorerState.activeTabIndex,
@@ -477,7 +600,17 @@ private fun Win11DesktopRoot(
                                         onCloseTab = { explorerViewModel.closeTab(it) }
                                     )
                                 }
-                            } else null
+                                isSettings -> { dragModifier, captionButtons ->
+                                    Win11SettingsTitleBar(
+                                        canNavigateBack = state.activeSettingsSubPage != Win11SettingsSubPage.NONE ||
+                                            state.settingsBackStack.isNotEmpty(),
+                                        onNavigateBack = { viewModel.navigateSettingsBack() },
+                                        dragModifier = dragModifier,
+                                        captionButtons = captionButtons
+                                    )
+                                }
+                                else -> null
+                            }
                         ) {
                         when (winState.type) {
                             DesktopWindowType.FILE_EXPLORER -> Win11FileExplorerContent(
@@ -542,41 +675,33 @@ private fun Win11DesktopRoot(
                                 onOpenMimeCategory = { viewModel.openDocumentFolder(it) },
                                 onOpenStorageSettings = { viewModel.openStorageSettings() }
                             )
-                            DesktopWindowType.SETTINGS_PERSONALIZE -> PersonalizeWindowContent(
+                            DesktopWindowType.SETTINGS_PERSONALIZE -> Win11SettingsWindow(
+                                activeSection = state.activeSettingsSection,
+                                activeSubPage = state.activeSettingsSubPage,
                                 preferences = prefs,
+                                telemetry = state.telemetry,
                                 homeLauncherStatus = state.homeLauncherStatus,
                                 githubUpdateState = state.githubUpdateState,
+                                onSelectSection = { viewModel.selectSettingsSection(it) },
+                                onNavigateSubPage = { viewModel.navigateToSettingsSubPage(it) },
+                                onBrightnessChange = onBrightnessChange,
+                                onSetNightLightEnabled = { viewModel.setNightLightEnabled(it) },
+                                onSetNightLightWarmth = { viewModel.setNightLightWarmth(it) },
+                                onSetDesktopIconSize = { viewModel.setDesktopIconSize(it) },
+                                onSetDisplayOrientation = { viewModel.setDisplayOrientation(it) },
+                                onSetHideStatusBar = { viewModel.setHideSystemStatusBar(it) },
+                                onSetHideNavBar = { viewModel.setHideSystemNavBar(it) },
+                                onOpenWriteSettingsPermission = { viewModel.openWriteSettingsPermission() },
+                                onSetUserName = { viewModel.setUserName(it) },
+                                onPickUserAvatar = onPickUserAvatar,
+                                onClearUserAvatar = { viewModel.setUserAvatarUri(null) },
                                 onSetDarkTheme = { viewModel.setDarkTheme(it) },
                                 onSelectWallpaper = { viewModel.setWallpaper(it) },
                                 onPickCustomWallpaper = onPickCustomWallpaper,
-                                onSetDesktopIconSize = { viewModel.setDesktopIconSize(it) },
-                                onSetTaskbarAlignment = { viewModel.setTaskbarAlignment(it) },
-                                onSetTaskbarHeightDp = { viewModel.setTaskbarHeightDp(it) },
-                                onSetTaskbarStyle = { viewModel.setTaskbarStyle(it) },
-                                onSetTaskbarIconSize = { viewModel.setTaskbarIconSize(it) },
-                                onSetTaskbarOpacity = { viewModel.setTaskbarOpacity(it) },
-                                onSetTaskbarShowDivider = { viewModel.setTaskbarShowDivider(it) },
-                                onSetTaskbarShowActiveIndicator = { viewModel.setTaskbarShowActiveIndicator(it) },
-                                onSetTaskbarSearchMode = { viewModel.setTaskbarSearchMode(it) },
-                                onSetShowTaskView = { viewModel.setShowTaskViewInTaskbar(it) },
-                                onSetShowFileExplorer = { viewModel.setShowFileExplorerInTaskbar(it) },
-                                onSetShowPinnedApps = { viewModel.setShowPinnedAppsInTaskbar(it) },
-                                onSetShowHiddenTray = { viewModel.setShowHiddenTrayInTaskbar(it) },
-                                onSetShowTrayNetwork = { viewModel.setShowTrayNetwork(it) },
-                                onSetShowTrayVolume = { viewModel.setShowTrayVolume(it) },
-                                onSetShowTrayBattery = { viewModel.setShowTrayBattery(it) },
-                                onSetShowTrayBatteryPercent = { viewModel.setShowTrayBatteryPercent(it) },
-                                onSetShowTrayClock = { viewModel.setShowTrayClock(it) },
-                                onSetShowTrayDate = { viewModel.setShowTrayDate(it) },
-                                onSetShowTrayNotificationDot = { viewModel.setShowTrayNotificationDot(it) },
-                                onSetShowDesktopButton = { viewModel.setShowDesktopButtonInTaskbar(it) },
-                                onResetTaskbarDefaults = { viewModel.resetTaskbarSettingsToDefault() },
-                                onSet24HourClock = { viewModel.setUse24HourClock(it) },
-                                onSetShowSeconds = { viewModel.setShowSecondsInClock(it) },
-                                onSetHideStatusBar = { viewModel.setHideSystemStatusBar(it) },
-                                onSetHideNavBar = { viewModel.setHideSystemNavBar(it) },
-                                onSetUserName = { viewModel.setUserName(it) },
+                                onOpenTaskbarSettings = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) },
+                                onOpenWidgetPicker = { viewModel.openWidgetPicker() },
                                 onRestoreDefaults = { viewModel.restoreDefaultShortcuts() },
+                                onOpenAppManager = { viewModel.openWindow(DesktopWindowType.RECYCLE_BIN_APPS) },
                                 onRequestSafeHomeSwitch = {
                                     if (prefs.safeHomeGuardEnabled) {
                                         viewModel.requestSafeHomeSwitch()
@@ -585,14 +710,41 @@ private fun Win11DesktopRoot(
                                     }
                                 },
                                 onSetSafeHomeGuard = { viewModel.setSafeHomeGuard(it) },
-                                onLaunchFallbackHome = { target -> viewModel.launchFallbackHomeLauncher(target) },
-                                onSaveAndCheckGitHubRepo = { viewModel.saveAndCheckGitHubRepo(it) },
-                                onSetAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                                onSet24HourClock = { viewModel.setUse24HourClock(it) },
+                                onSetShowSeconds = { viewModel.setShowSecondsInClock(it) },
                                 onCheckGitHubUpdates = { viewModel.checkForGitHubUpdates() },
-                                onOpenGitHubRelease = { preferApk -> viewModel.openGitHubReleaseUrl(preferApk) },
                                 onStartInAppUpdate = { viewModel.startInAppUpdate() },
-                                onOpenPanelSelector = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) },
-                                onOpenWidgetPicker = { viewModel.openWidgetPicker() }
+                                onOpenGitHubRelease = { preferApk -> viewModel.openGitHubReleaseUrl(preferApk) },
+                                onSetAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                                onSaveAndCheckGitHubRepo = { viewModel.saveAndCheckGitHubRepo(it) },
+                                onOpenDisplaySettings = { viewModel.openDisplaySettings() },
+                                onOpenSoundSettings = { viewModel.openSoundSettings() },
+                                onOpenNotificationsSettings = { viewModel.openNotificationsSettings() },
+                                onOpenFocusDndSettings = { viewModel.openFocusDndSettings() },
+                                onOpenBatterySettings = { viewModel.openBatterySettings() },
+                                onOpenStorageSettings = { viewModel.openStorageSettings() },
+                                onOpenCastSettings = { viewModel.openCastSettings() },
+                                onOpenAboutDeviceSettings = { viewModel.openAboutDeviceSettings() },
+                                onOpenBluetoothSettings = { viewModel.openBluetoothSettings() },
+                                onOpenInputKeyboardSettings = { viewModel.openInputKeyboardSettings() },
+                                onOpenWifiSettings = { viewModel.openWifiSettings() },
+                                onOpenCellularNetworkSettings = { viewModel.openCellularNetworkSettings() },
+                                onOpenAirplaneModeSettings = { viewModel.openAirplaneModeSettings() },
+                                onOpenHotspotTetheringSettings = { viewModel.openHotspotTetheringSettings() },
+                                onOpenVpnSettings = { viewModel.openVpnSettings() },
+                                onOpenAllAppsSettings = { viewModel.openAllAppsSettings() },
+                                onOpenDefaultAppsSettings = { viewModel.openDefaultAppsSettings() },
+                                onOpenAndroidAccountsSettings = { viewModel.openAndroidAccountsSettings() },
+                                onOpenDateTimeSettings = { viewModel.openDateTimeSettings() },
+                                onOpenLanguageRegionSettings = { viewModel.openLanguageRegionSettings() },
+                                onOpenBatteryOptimizationSettings = { viewModel.openBatteryOptimizationSettings() },
+                                onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+                                onOpenCaptioningSettings = { viewModel.openCaptioningSettings() },
+                                onOpenSecuritySettings = { viewModel.openSecuritySettings() },
+                                onOpenPrivacySettings = { viewModel.openPrivacySettings() },
+                                onOpenLocationSettings = { viewModel.openLocationSettings() },
+                                onOpenSystemUpdateSettings = { viewModel.openSystemUpdateSettings() },
+                                onOpenSystemSettings = { viewModel.openSystemSettings() }
                             )
                             DesktopWindowType.TASKBAR_PANEL_SETTINGS -> Win11TaskbarPanelSettingsContent(
                                 preferences = prefs,
@@ -700,7 +852,13 @@ private fun Win11DesktopRoot(
                         onSwitchToSystemHome = { viewModel.launchFallbackHomeLauncher(fallbackHomeApp) },
                         hasWorkProfile = state.workProfileStatus.hasWorkProfile,
                         isWorkProfilePaused = state.workProfileStatus.isPaused,
-                        onToggleWorkProfilePaused = { viewModel.toggleWorkProfilePaused() }
+                        onToggleWorkProfilePaused = { viewModel.toggleWorkProfilePaused() },
+                        userAvatarUri = prefs.userAvatarUri,
+                        onSetUserName = { viewModel.setUserName(it) },
+                        onPickAvatarClick = onPickUserAvatar,
+                        onClearAvatarClick = { viewModel.setUserAvatarUri(null) },
+                        onOpenSystemAccounts = { viewModel.openAndroidAccountsSettings() },
+                        onSignOutClick = { viewModel.signOutUser() }
                     )
                 }
 
@@ -715,12 +873,32 @@ private fun Win11DesktopRoot(
                 ) {
                     Win11QuickSettingsFlyout(
                         telemetry = state.telemetry,
+                        wifiScanState = wifiScanState,
+                        bluetoothScanState = bluetoothScanState,
+                        homeStatus = state.homeLauncherStatus,
+                        safeHomeGuardEnabled = prefs.safeHomeGuardEnabled,
                         isDarkTheme = prefs.isDarkTheme,
-                        onWifiClick = { viewModel.openWifiSettings() },
-                        onBluetoothClick = { viewModel.openBluetoothSettings() },
-                        onToggleTheme = { viewModel.setDarkTheme(!prefs.isDarkTheme) },
+                        selectedWallpaper = prefs.wallpaperOption,
+                        onWifiToggleClick = { viewModel.toggleWifiOrOpenPanel() },
+                        onWifiPanelClick = { viewModel.openWifiPanel() },
+                        onWifiSettingsClick = { viewModel.openWifiSettings() },
+                        onStartWifiScan = { viewModel.startWifiScan() },
+                        onStopWifiScan = { viewModel.stopWifiScan() },
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenLocationSettings = { viewModel.openLocationSettings() },
+                        onBluetoothToggleClick = onBluetoothToggleClick,
+                        onBluetoothSettingsClick = { viewModel.openBluetoothSettings() },
+                        onStartBluetoothDiscovery = { viewModel.startBluetoothDiscovery() },
+                        onStopBluetoothDiscovery = { viewModel.stopBluetoothDiscovery() },
+                        onRequestBluetoothPermissions = onRequestBluetoothPermissions,
+                        onSetDarkTheme = { viewModel.setDarkTheme(it) },
+                        onSelectWallpaper = { viewModel.setWallpaper(it) },
                         onToggleFlashlight = { viewModel.toggleFlashlight() },
+                        onSetTorchStrength = { viewModel.setTorchStrength(it) },
+                        onToggleTorchSos = { viewModel.toggleTorchSos() },
+                        onStopTorchSos = { viewModel.stopTorchSos() },
                         onToggleMute = { viewModel.toggleMute() },
+                        onRingerModeSelect = { viewModel.setRingerMode(it) },
                         onHomeSettingsClick = {
                             if (prefs.safeHomeGuardEnabled) {
                                 viewModel.requestSafeHomeSwitch()
@@ -729,9 +907,27 @@ private fun Win11DesktopRoot(
                                 onLaunchSystemHomeRole()
                             }
                         },
-                        onDisplaySettingsClick = { viewModel.openDisplaySettings() },
-                        onOpenPersonalize = { viewModel.openWindow(DesktopWindowType.SETTINGS_PERSONALIZE) },
+                        onToggleSafeHomeGuard = { viewModel.setSafeHomeGuard(it) },
+                        onRequestSetDefaultHome = {
+                            viewModel.closeAllPanels()
+                            onLaunchSystemHomeRole()
+                        },
+                        onSwitchLauncher = { viewModel.launchFallbackHomeLauncher(it) },
+                        onOpenSystemHomeSettings = { viewModel.openHomeLauncherSettings() },
+                        onDisplaySettingsClick = {
+                            viewModel.openSettingsWindow(
+                                section = Win11SettingsSection.SYSTEM,
+                                subPage = Win11SettingsSubPage.DISPLAY
+                            )
+                        },
+                        onOpenPersonalize = { viewModel.openSettingsWindow(Win11SettingsSection.SYSTEM) },
                         onVolumeChange = { viewModel.setMediaVolume(it) },
+                        onRingVolumeChange = { viewModel.setRingVolume(it) },
+                        onAlarmVolumeChange = { viewModel.setAlarmVolume(it) },
+                        onBrightnessChange = onBrightnessChange,
+                        onRequestWriteBrightness = { viewModel.openWriteSettingsPermission() },
+                        onSoundSettingsClick = { viewModel.openSoundSettings() },
+                        onBatteryClick = { viewModel.openBatterySettings() },
                         onOpenTaskbarSettings = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) }
                     )
                 }
@@ -750,7 +946,7 @@ private fun Win11DesktopRoot(
                         telemetry = state.telemetry,
                         githubUpdateState = state.githubUpdateState,
                         onOpenThisPc = { viewModel.openWindow(DesktopWindowType.THIS_PC) },
-                        onOpenUpdateSettings = { viewModel.openWindow(DesktopWindowType.SETTINGS_PERSONALIZE) }
+                        onOpenUpdateSettings = { viewModel.openSettingsWindow(Win11SettingsSection.WINDOWS_UPDATE) }
                     )
                 }
 
@@ -840,7 +1036,7 @@ private fun Win11DesktopRoot(
                 onSetIconSize = { viewModel.setDesktopIconSize(it) },
                 onToggleSortAlpha = { viewModel.toggleSortAlphabetically() },
                 onRefreshDesktop = { viewModel.refreshInstalledApps() },
-                onOpenPersonalize = { viewModel.openWindow(DesktopWindowType.SETTINGS_PERSONALIZE) },
+                onOpenPersonalize = { viewModel.openSettingsWindow(Win11SettingsSection.PERSONALIZATION) },
                 onRestoreDefaultShortcuts = { viewModel.restoreDefaultShortcuts() },
                 onOpenHomeSettings = {
                     if (prefs.safeHomeGuardEnabled) {
@@ -896,7 +1092,22 @@ private fun Win11DesktopRoot(
                 use24HourClock = prefs.use24HourClock,
                 telemetry = state.telemetry,
                 userName = prefs.userName,
+                userAvatarUri = prefs.userAvatarUri,
                 onUnlock = { viewModel.unlockScreen() }
+            )
+        }
+
+        // 8. Non-touch-intercepting In-App Night Light Overlay
+        if (prefs.nightLightEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        WinNightLightAmber.copy(
+                            alpha = (prefs.nightLightWarmth * 0.45f).coerceIn(0.05f, 0.36f)
+                        )
+                    )
+                    .testTag("night_light_overlay")
             )
         }
     }

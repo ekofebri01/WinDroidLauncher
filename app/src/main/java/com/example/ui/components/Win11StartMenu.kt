@@ -101,10 +101,18 @@ fun Win11StartMenu(
     hasWorkProfile: Boolean = false,
     isWorkProfilePaused: Boolean = false,
     onToggleWorkProfilePaused: () -> Unit = {},
+    userAvatarUri: String? = null,
+    onSetUserName: (String) -> Unit = {},
+    onPickAvatarClick: () -> Unit = {},
+    onClearAvatarClick: () -> Unit = {},
+    onOpenSystemAccounts: () -> Unit = {},
+    onSignOutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val winColors = LocalWin11Colors.current
     var allAppsViewMode by remember { mutableStateOf(StartAllAppsViewMode.LIST) }
+    var showAccountMenu by remember { mutableStateOf(false) }
+    var showEditAccountDialog by remember { mutableStateOf(false) }
 
     val filteredApps = remember(allApps, searchQuery) {
         if (searchQuery.isBlank()) allApps
@@ -281,39 +289,54 @@ fun Win11StartMenu(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onOpenWindow(DesktopWindowType.SETTINGS_PERSONALIZE) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .testTag("start_user_profile"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
+                Box {
+                    Row(
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(winColors.accent.copy(alpha = 0.18f))
-                            .border(1.dp, winColors.accent.copy(alpha = 0.38f), CircleShape),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (showAccountMenu) winColors.cardSurface.copy(alpha = 0.7f)
+                                else Color.Transparent
+                            )
+                            .clickable {
+                                if (showPowerMenu) onTogglePowerMenu()
+                                showAccountMenu = !showAccountMenu
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("start_user_profile"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = "User Avatar",
-                            tint = winColors.accent,
-                            modifier = Modifier.size(18.dp)
+                        Win11UserAvatar(avatarUri = userAvatarUri, size = 30.dp)
+                        Text(
+                            text = userName,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Normal
+                            ),
+                            color = winColors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = userName,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Normal
-                        ),
-                        color = winColors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+
+                    Win11AccountFlyoutMenu(
+                        expanded = showAccountMenu,
+                        userName = userName,
+                        userAvatarUri = userAvatarUri,
+                        hasWorkProfile = hasWorkProfile,
+                        isWorkProfilePaused = isWorkProfilePaused,
+                        fallbackHomeLabel = fallbackHomeLabel,
+                        onDismiss = { showAccountMenu = false },
+                        onEditNameClick = { showEditAccountDialog = true },
+                        onPickAvatarClick = onPickAvatarClick,
+                        onClearAvatarClick = onClearAvatarClick,
+                        onOpenAccountSettings = { onOpenWindow(DesktopWindowType.SETTINGS_PERSONALIZE) },
+                        onOpenSystemAccounts = onOpenSystemAccounts,
+                        onOpenThisPc = { onOpenWindow(DesktopWindowType.THIS_PC) },
+                        onToggleWorkProfilePaused = onToggleWorkProfilePaused,
+                        onLockClick = onLockClick,
+                        onSignOutClick = onSignOutClick,
+                        onSwitchToSystemHome = onSwitchToSystemHome
                     )
                 }
 
@@ -386,6 +409,14 @@ fun Win11StartMenu(
                 }
             }
         }
+    }
+
+    if (showEditAccountDialog) {
+        Win11EditAccountDialog(
+            currentName = userName,
+            onDismiss = { showEditAccountDialog = false },
+            onSave = onSetUserName
+        )
     }
 }
 

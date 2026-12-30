@@ -36,6 +36,7 @@ val WinSelectionBorder = Color(0x9960CDFF)
 val WinCloseRed = Color(0xFFC42B1C)
 val WinSuccessGreen = Color(0xFF28A745)
 val WinWarningAmber = Color(0xFFF59E0B)
+val WinNightLightAmber = Color(0xFFFF8F00)
 
 // Classic Windows Explorer Layered Surfaces (Adaptive Dark / Light)
 val WinExplorerDarkTabBar = Color(0xFF1E1E1E)

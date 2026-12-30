@@ -1,6 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,7 +62,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,12 +87,17 @@ import com.example.model.DesktopIconSize
 import com.example.model.DesktopShortcut
 import com.example.model.DesktopWindowState
 import com.example.model.GitHubUpdateState
+import com.example.model.BluetoothScanState
 import com.example.model.GitHubUpdateStatus
 import com.example.model.DesktopWindowType
+import com.example.model.HomeLauncherStatus
 import com.example.model.InstalledApp
 import com.example.model.LauncherPreferences
+import com.example.model.RingerModeOption
 import com.example.model.ShortcutKind
 import com.example.model.SystemTelemetry
+import com.example.model.WallpaperOption
+import com.example.model.WifiScanState
 import com.example.ui.theme.LocalWin11Colors
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -94,16 +107,46 @@ import java.util.Locale
 @Composable
 fun Win11QuickSettingsFlyout(
     telemetry: SystemTelemetry,
+    wifiScanState: WifiScanState,
+    bluetoothScanState: BluetoothScanState,
+    homeStatus: HomeLauncherStatus,
+    safeHomeGuardEnabled: Boolean,
     isDarkTheme: Boolean,
-    onWifiClick: () -> Unit,
-    onBluetoothClick: () -> Unit,
-    onToggleTheme: () -> Unit,
+    selectedWallpaper: WallpaperOption,
+    onWifiToggleClick: () -> Unit,
+    onWifiPanelClick: () -> Unit,
+    onWifiSettingsClick: () -> Unit,
+    onStartWifiScan: () -> Unit,
+    onStopWifiScan: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onBluetoothToggleClick: () -> Unit,
+    onBluetoothSettingsClick: () -> Unit,
+    onStartBluetoothDiscovery: () -> Unit,
+    onStopBluetoothDiscovery: () -> Unit,
+    onRequestBluetoothPermissions: () -> Unit,
+    onSetDarkTheme: (Boolean) -> Unit,
+    onSelectWallpaper: (WallpaperOption) -> Unit,
     onToggleFlashlight: () -> Unit,
+    onSetTorchStrength: (Int) -> Unit,
+    onToggleTorchSos: () -> Unit,
+    onStopTorchSos: () -> Unit,
     onToggleMute: () -> Unit,
+    onRingerModeSelect: (RingerModeOption) -> Unit,
     onHomeSettingsClick: () -> Unit,
+    onToggleSafeHomeGuard: (Boolean) -> Unit,
+    onRequestSetDefaultHome: () -> Unit,
+    onSwitchLauncher: (InstalledApp) -> Unit,
+    onOpenSystemHomeSettings: () -> Unit,
     onDisplaySettingsClick: () -> Unit,
     onOpenPersonalize: () -> Unit,
     onVolumeChange: (Int) -> Unit,
+    onRingVolumeChange: (Int) -> Unit,
+    onAlarmVolumeChange: (Int) -> Unit,
+    onBrightnessChange: (Int) -> Unit,
+    onRequestWriteBrightness: () -> Unit,
+    onSoundSettingsClick: () -> Unit,
+    onBatteryClick: () -> Unit,
     onOpenTaskbarSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -111,10 +154,24 @@ fun Win11QuickSettingsFlyout(
     val shape = RoundedCornerShape(12.dp)
     val activeContentColor = if (winColors.isDark) Color(0xFF001C32) else Color.White
     val volumePct = (telemetry.mediaVolume * 100 / telemetry.maxMediaVolume.coerceAtLeast(1)).coerceIn(0, 100)
+    val brightnessPct = (telemetry.brightnessLevel * 100 / 255).coerceIn(0, 100)
+    var activePage by remember { mutableStateOf(QuickSettingsPage.MAIN) }
+    var localBrightness by remember(telemetry.brightnessLevel) {
+        mutableIntStateOf(telemetry.brightnessLevel.coerceIn(0, 255))
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activePage = QuickSettingsPage.MAIN
+            onStopWifiScan()
+            onStopBluetoothDiscovery()
+            onStopTorchSos()
+        }
+    }
 
     Surface(
         modifier = modifier
-            .widthIn(max = 356.dp)
+            .widthIn(max = 376.dp)
             .fillMaxWidth()
             .shadow(24.dp, shape)
             .border(1.dp, winColors.border, shape)
@@ -123,203 +180,345 @@ fun Win11QuickSettingsFlyout(
         color = winColors.micaSurface
     ) {
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // 3x2 Windows 11 Fluent Quick Action Grid
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickSettingSplitTile(
-                        icon = if (telemetry.isWifiConnected) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
-                        label = when {
-                            telemetry.isWifiConnected -> "Wi-Fi"
-                            telemetry.isCellularConnected -> "Cellular"
-                            else -> "Network"
-                        },
-                        isActive = telemetry.isWifiConnected || telemetry.isCellularConnected,
-                        hasSplitChevron = true,
-                        activeContentColor = activeContentColor,
-                        onClick = onWifiClick,
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickSettingSplitTile(
-                        icon = Icons.Rounded.Bluetooth,
-                        label = "Bluetooth",
-                        isActive = false,
-                        hasSplitChevron = true,
-                        activeContentColor = activeContentColor,
-                        onClick = onBluetoothClick,
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickSettingSplitTile(
-                        icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                        label = if (isDarkTheme) "Dark Mode" else "Light Mode",
-                        isActive = isDarkTheme,
-                        hasSplitChevron = false,
-                        activeContentColor = activeContentColor,
-                        onClick = onToggleTheme,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickSettingSplitTile(
-                        icon = Icons.Rounded.FlashlightOn,
-                        label = "Flashlight",
-                        isActive = telemetry.isFlashlightOn,
-                        hasSplitChevron = false,
-                        activeContentColor = activeContentColor,
-                        onClick = onToggleFlashlight,
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickSettingSplitTile(
-                        icon = Icons.Rounded.Info,
-                        label = if (telemetry.isMuted) "Muted" else "Sound $volumePct%",
-                        isActive = !telemetry.isMuted,
-                        hasSplitChevron = false,
-                        activeContentColor = activeContentColor,
-                        onClick = onToggleMute,
-                        modifier = Modifier.weight(1f),
-                        customIcon = { iconColor ->
-                            Win11TrayVolumeIcon(
-                                volume = telemetry.mediaVolume,
-                                maxVolume = telemetry.maxMediaVolume,
-                                isMuted = telemetry.isMuted,
-                                tint = iconColor,
-                                size = 18.dp
-                            )
+            AnimatedContent(
+                targetState = activePage,
+                transitionSpec = {
+                    val forward = targetState != QuickSettingsPage.MAIN
+                    val slideIn = slideInHorizontally { width -> if (forward) width / 3 else -width / 3 }
+                    val slideOut = slideOutHorizontally { width -> if (forward) -width / 3 else width / 3 }
+                    (fadeIn() + slideIn).togetherWith(fadeOut() + slideOut)
+                },
+                label = "quick_settings_page"
+            ) { page ->
+                when (page) {
+                    QuickSettingsPage.MAIN -> Column {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // 3x2 Windows 11 Fluent Quick Action Grid
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                QuickSettingSplitTile(
+                                    icon = if (telemetry.isWifiConnected) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
+                                    label = when {
+                                        telemetry.isWifiConnected -> telemetry.wifiDetails.ssid ?: "Wi-Fi"
+                                        telemetry.isCellularConnected -> "Cellular"
+                                        else -> "Network"
+                                    },
+                                    isActive = telemetry.isWifiConnected || telemetry.isCellularConnected,
+                                    activeContentColor = activeContentColor,
+                                    onClick = onWifiToggleClick,
+                                    onChevronClick = { activePage = QuickSettingsPage.WIFI },
+                                    testTag = "qs_tile_wifi",
+                                    chevronTestTag = "qs_tile_wifi_chevron",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSettingSplitTile(
+                                    icon = Icons.Rounded.Bluetooth,
+                                    label = "Bluetooth",
+                                    isActive = telemetry.isBluetoothEnabled,
+                                    activeContentColor = activeContentColor,
+                                    onClick = onBluetoothToggleClick,
+                                    onChevronClick = { activePage = QuickSettingsPage.BLUETOOTH },
+                                    testTag = "qs_tile_bluetooth",
+                                    chevronTestTag = "qs_tile_bluetooth_chevron",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSettingSplitTile(
+                                    icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                    label = if (isDarkTheme) "Dark Mode" else "Light Mode",
+                                    isActive = isDarkTheme,
+                                    activeContentColor = activeContentColor,
+                                    onClick = { onSetDarkTheme(!isDarkTheme) },
+                                    onChevronClick = { activePage = QuickSettingsPage.THEME },
+                                    testTag = "qs_tile_theme",
+                                    chevronTestTag = "qs_tile_theme_chevron",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                QuickSettingSplitTile(
+                                    icon = Icons.Rounded.FlashlightOn,
+                                    label = if (telemetry.isTorchSosActive) "SOS" else "Flashlight",
+                                    isActive = telemetry.isFlashlightOn || telemetry.isTorchSosActive,
+                                    activeContentColor = activeContentColor,
+                                    onClick = onToggleFlashlight,
+                                    onChevronClick = { activePage = QuickSettingsPage.FLASHLIGHT },
+                                    testTag = "qs_tile_flashlight",
+                                    chevronTestTag = "qs_tile_flashlight_chevron",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSettingSplitTile(
+                                    icon = Icons.Rounded.Info,
+                                    label = if (telemetry.isMuted) "Muted" else "Sound $volumePct%",
+                                    isActive = !telemetry.isMuted,
+                                    activeContentColor = activeContentColor,
+                                    onClick = onToggleMute,
+                                    onChevronClick = { activePage = QuickSettingsPage.SOUND },
+                                    testTag = "qs_tile_sound",
+                                    chevronTestTag = "qs_tile_sound_chevron",
+                                    modifier = Modifier.weight(1f),
+                                    customIcon = { iconColor ->
+                                        Win11TrayVolumeIcon(
+                                            volume = telemetry.mediaVolume,
+                                            maxVolume = telemetry.maxMediaVolume,
+                                            isMuted = telemetry.isMuted,
+                                            tint = iconColor,
+                                            size = 18.dp
+                                        )
+                                    }
+                                )
+                                QuickSettingSplitTile(
+                                    icon = Icons.Rounded.Home,
+                                    label = "Default Home",
+                                    isActive = homeStatus.isDefaultHome,
+                                    activeContentColor = activeContentColor,
+                                    onClick = onHomeSettingsClick,
+                                    onChevronClick = { activePage = QuickSettingsPage.HOME },
+                                    testTag = "qs_tile_home",
+                                    chevronTestTag = "qs_tile_home_chevron",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            // Brightness Slider + Display Settings Link
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = onDisplaySettingsClick,
+                                        modifier = Modifier.testTag("qs_display_settings_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Brightness6,
+                                            contentDescription = "Open Display & Brightness settings",
+                                            tint = winColors.textPrimary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Slider(
+                                        value = localBrightness.toFloat(),
+                                        onValueChange = { raw ->
+                                            val level = raw.toInt().coerceIn(0, 255)
+                                            localBrightness = level
+                                            onBrightnessChange(level)
+                                        },
+                                        valueRange = 0f..255f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = winColors.accent,
+                                            activeTrackColor = winColors.accent,
+                                            inactiveTrackColor = winColors.border
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("qs_brightness_slider")
+                                    )
+                                    Text(
+                                        text = "${(localBrightness * 100 / 255).coerceIn(0, 100)}%",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = winColors.textSecondary,
+                                        modifier = Modifier.width(36.dp),
+                                        textAlign = TextAlign.End
+                                    )
+                                }
+                                if (!telemetry.canWriteBrightness) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Preview brightness ($brightnessPct%)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = winColors.textSecondary
+                                        )
+                                        Text(
+                                            text = "Allow system brightness",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = winColors.accent,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable(onClick = onRequestWriteBrightness)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                .testTag("qs_allow_write_brightness")
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Real Media Volume Slider
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = onToggleMute,
+                                    modifier = Modifier.testTag("qs_volume_mute_button")
+                                ) {
+                                    Win11TrayVolumeIcon(
+                                        volume = telemetry.mediaVolume,
+                                        maxVolume = telemetry.maxMediaVolume,
+                                        isMuted = telemetry.isMuted,
+                                        tint = winColors.textPrimary,
+                                        size = 18.dp
+                                    )
+                                }
+                                Slider(
+                                    value = telemetry.mediaVolume.toFloat(),
+                                    onValueChange = { onVolumeChange(it.toInt()) },
+                                    valueRange = 0f..telemetry.maxMediaVolume.coerceAtLeast(1).toFloat(),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = winColors.accent,
+                                        activeTrackColor = winColors.accent,
+                                        inactiveTrackColor = winColors.border
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("qs_volume_slider")
+                                )
+                                Text(
+                                    text = "$volumePct%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = winColors.textSecondary,
+                                    modifier = Modifier.width(36.dp),
+                                    textAlign = TextAlign.End
+                                )
+                            }
                         }
-                    )
-                    QuickSettingSplitTile(
-                        icon = Icons.Rounded.Home,
-                        label = "Default Home",
-                        isActive = false,
-                        hasSplitChevron = false,
-                        activeContentColor = activeContentColor,
-                        onClick = onHomeSettingsClick,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
 
-                // Display & Brightness Quick Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(winColors.cardSurface.copy(alpha = 0.7f))
-                        .border(1.dp, winColors.subtleBorder, RoundedCornerShape(8.dp))
-                        .clickable(onClick = onDisplaySettingsClick)
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Brightness6,
-                        contentDescription = "Display Brightness",
-                        tint = winColors.textPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Display & Brightness Settings",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = winColors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = winColors.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                        // Windows 11 Tinted Footer Strip
+                        HorizontalDivider(thickness = 1.dp, color = winColors.subtleBorder)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(winColors.cardSurface.copy(alpha = 0.65f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onBatteryClick)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("qs_battery_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Win11TrayBatteryIcon(
+                                    percent = telemetry.batteryPercent,
+                                    isCharging = telemetry.isCharging,
+                                    tint = winColors.textPrimary,
+                                    size = 17.dp
+                                )
+                                Text(
+                                    text = "${telemetry.batteryPercent}%${if (telemetry.isCharging) " • Charging" else ""}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = winColors.textPrimary
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = onOpenTaskbarSettings,
+                                    modifier = Modifier.testTag("quick_settings_tray_customize")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "Customize System Tray",
+                                        tint = winColors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onOpenPersonalize,
+                                    modifier = Modifier.testTag("quick_settings_personalize_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "All Settings",
+                                        tint = winColors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                // Real Media Volume Slider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IconButton(onClick = onToggleMute, modifier = Modifier.size(34.dp)) {
-                        Win11TrayVolumeIcon(
-                            volume = telemetry.mediaVolume,
-                            maxVolume = telemetry.maxMediaVolume,
-                            isMuted = telemetry.isMuted,
-                            tint = winColors.textPrimary,
-                            size = 18.dp
-                        )
-                    }
-                    Slider(
-                        value = telemetry.mediaVolume.toFloat(),
-                        onValueChange = { onVolumeChange(it.toInt()) },
-                        valueRange = 0f..telemetry.maxMediaVolume.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = winColors.accent,
-                            activeTrackColor = winColors.accent,
-                            inactiveTrackColor = winColors.border
-                        ),
-                        modifier = Modifier.weight(1f)
+                    QuickSettingsPage.WIFI -> Win11WifiFloatingPanel(
+                        telemetry = telemetry,
+                        wifiScanState = wifiScanState,
+                        onBack = { activePage = QuickSettingsPage.MAIN },
+                        onToggleWifi = onWifiToggleClick,
+                        onStartScan = onStartWifiScan,
+                        onStopScan = onStopWifiScan,
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenLocationSettings = onOpenLocationSettings,
+                        onOpenWifiPanel = onWifiPanelClick,
+                        onOpenWifiSettings = onWifiSettingsClick
                     )
-                    Text(
-                        text = "$volumePct%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = winColors.textSecondary,
-                        modifier = Modifier.width(34.dp),
-                        textAlign = TextAlign.End
-                    )
-                }
-            }
 
-            // Windows 11 Tinted Footer Strip
-            HorizontalDivider(thickness = 1.dp, color = winColors.subtleBorder)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(winColors.cardSurface.copy(alpha = 0.65f))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Win11TrayBatteryIcon(
-                        percent = telemetry.batteryPercent,
-                        isCharging = telemetry.isCharging,
-                        tint = winColors.textPrimary,
-                        size = 17.dp
+                    QuickSettingsPage.BLUETOOTH -> QuickSettingsBluetoothPanel(
+                        telemetry = telemetry,
+                        scanState = bluetoothScanState,
+                        onBack = { activePage = QuickSettingsPage.MAIN },
+                        onEnableBluetoothClick = onBluetoothToggleClick,
+                        onStartDiscovery = onStartBluetoothDiscovery,
+                        onStopDiscovery = onStopBluetoothDiscovery,
+                        onRequestPermissions = onRequestBluetoothPermissions,
+                        onOpenBluetoothSettings = onBluetoothSettingsClick
                     )
-                    Text(
-                        text = "${telemetry.batteryPercent}%${if (telemetry.isCharging) " • Charging" else ""}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = winColors.textPrimary
+
+                    QuickSettingsPage.THEME -> QuickSettingsThemePanel(
+                        isDarkTheme = isDarkTheme,
+                        selectedWallpaper = selectedWallpaper,
+                        onSetDarkTheme = onSetDarkTheme,
+                        onSelectWallpaper = onSelectWallpaper,
+                        onOpenPersonalize = onOpenPersonalize,
+                        onBack = { activePage = QuickSettingsPage.MAIN }
                     )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    IconButton(
-                        onClick = onOpenTaskbarSettings,
-                        modifier = Modifier.size(34.dp).testTag("quick_settings_tray_customize")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Customize System Tray",
-                            tint = winColors.textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenPersonalize,
-                        modifier = Modifier.size(34.dp).testTag("quick_settings_personalize_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "All Settings",
-                            tint = winColors.textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+
+                    QuickSettingsPage.FLASHLIGHT -> QuickSettingsFlashlightPanel(
+                        telemetry = telemetry,
+                        onToggleFlashlight = onToggleFlashlight,
+                        onSetTorchStrength = onSetTorchStrength,
+                        onToggleSos = onToggleTorchSos,
+                        onBack = { activePage = QuickSettingsPage.MAIN }
+                    )
+
+                    QuickSettingsPage.SOUND -> QuickSettingsSoundMixerPanel(
+                        telemetry = telemetry,
+                        onBack = { activePage = QuickSettingsPage.MAIN },
+                        onToggleMute = onToggleMute,
+                        onMediaVolumeChange = onVolumeChange,
+                        onRingVolumeChange = onRingVolumeChange,
+                        onAlarmVolumeChange = onAlarmVolumeChange,
+                        onRingerModeSelect = onRingerModeSelect,
+                        onOpenSoundSettings = onSoundSettingsClick
+                    )
+
+                    QuickSettingsPage.HOME -> QuickSettingsHomePanel(
+                        homeStatus = homeStatus,
+                        safeHomeGuardEnabled = safeHomeGuardEnabled,
+                        onToggleSafeHomeGuard = onToggleSafeHomeGuard,
+                        onRequestSetDefault = onRequestSetDefaultHome,
+                        onSwitchLauncher = onSwitchLauncher,
+                        onOpenHomeSettings = onOpenSystemHomeSettings,
+                        onBack = { activePage = QuickSettingsPage.MAIN }
+                    )
                 }
             }
         }
@@ -331,10 +530,12 @@ private fun QuickSettingSplitTile(
     icon: ImageVector,
     label: String,
     isActive: Boolean,
-    hasSplitChevron: Boolean,
     activeContentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onChevronClick: (() -> Unit)? = null,
+    testTag: String? = null,
+    chevronTestTag: String? = null,
     customIcon: (@Composable (Color) -> Unit)? = null
 ) {
     val winColors = LocalWin11Colors.current
@@ -345,21 +546,22 @@ private fun QuickSettingSplitTile(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(48.dp)
                 .clip(tileShape)
                 .background(if (isActive) winColors.accent else winColors.cardSurface)
                 .border(
                     width = 1.dp,
                     color = if (isActive) winColors.accent else winColors.subtleBorder,
                     shape = tileShape
-                )
-                .clickable(onClick = onClick),
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .clickable(onClick = onClick)
+                    .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
                 contentAlignment = Alignment.Center
             ) {
                 if (customIcon != null) {
@@ -373,7 +575,7 @@ private fun QuickSettingSplitTile(
                     )
                 }
             }
-            if (hasSplitChevron) {
+            if (onChevronClick != null) {
                 Box(
                     modifier = Modifier
                         .width(1.dp)
@@ -382,15 +584,18 @@ private fun QuickSettingSplitTile(
                 )
                 Box(
                     modifier = Modifier
-                        .width(26.dp)
-                        .fillMaxHeight(),
+                        .minimumInteractiveComponentSize()
+                        .width(34.dp)
+                        .fillMaxHeight()
+                        .clickable(onClick = onChevronClick)
+                        .then(if (chevronTestTag != null) Modifier.testTag(chevronTestTag) else Modifier),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = contentTint.copy(alpha = 0.85f),
-                        modifier = Modifier.size(15.dp)
+                        contentDescription = "Open $label details",
+                        tint = contentTint.copy(alpha = 0.9f),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }

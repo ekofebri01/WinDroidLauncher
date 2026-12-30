@@ -1,7 +1,14 @@
 package com.example.data
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -16,11 +23,16 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.ScanResult
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -31,18 +43,26 @@ import android.os.StatFs
 import android.os.UserHandle
 import android.os.UserManager
 import android.provider.Settings
+import android.view.Display
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
+import com.example.model.BluetoothDetails
+import com.example.model.BluetoothDeviceItem
 import com.example.model.HomeLauncherStatus
 import com.example.model.InstalledApp
+import com.example.model.RingerModeOption
 import com.example.model.SystemTelemetry
+import com.example.model.WifiConnectionDetails
+import com.example.model.WifiNetworkItem
 import com.example.model.WorkProfileStatus
+import java.net.Inet4Address
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 class SystemRepository(private val context: Context) {
 
@@ -69,6 +89,8 @@ class SystemRepository(private val context: Context) {
 
     private var torchCameraId: String? = null
     private var torchEnabled = false
+    private var torchMaxStrength = 1
+    private var torchCurrentStrength = 1
 
     init {
         torchCameraId = runCatching {
@@ -77,6 +99,59 @@ class SystemRepository(private val context: Context) {
                 chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
         }.getOrNull()
+        val id = torchCameraId
+        if (id != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                val chars = cameraManager?.getCameraCharacteristics(id)
+                val maxLevel = chars?.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                val defaultLevel = chars?.get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL) ?: 1
+                torchMaxStrength = maxLevel.coerceAtLeast(1)
+                torchCurrentStrength = defaultLevel.coerceIn(1, torchMaxStrength)
+            }
+        }
+    }
+
+    companion object {
+        fun dedupeAndSortWifiNetworks(
+            raw: List<WifiNetworkItem>,
+            query: String = ""
+        ): List<WifiNetworkItem> {
+            val normalizedQuery = query.trim().lowercase()
+            return raw
+                .filter { it.ssid.isNotBlank() }
+                .groupBy { it.ssid }
+                .map { (_, items) ->
+                    items.maxWith(
+                        compareBy<WifiNetworkItem> { it.isConnected }
+                            .thenBy { it.signalLevel }
+                    )
+                }
+                .filter {
+                    normalizedQuery.isEmpty() || it.ssid.lowercase().contains(normalizedQuery)
+                }
+                .sortedWith(
+                    compareByDescending<WifiNetworkItem> { it.isConnected }
+                        .thenByDescending { it.signalLevel }
+                        .thenBy { it.ssid.lowercase() }
+                )
+        }
+
+        fun mergeBluetoothDevices(
+            paired: List<BluetoothDeviceItem>,
+            discovered: List<BluetoothDeviceItem>,
+            query: String = ""
+        ): List<BluetoothDeviceItem> {
+            val normalizedQuery = query.trim().lowercase()
+            val pairedAddresses = paired.map { it.address.uppercase() }.toSet()
+            val uniqueDiscovered = discovered
+                .distinctBy { it.address.uppercase() }
+                .filterNot { it.address.uppercase() in pairedAddresses }
+            return (paired + uniqueDiscovered).filter {
+                normalizedQuery.isEmpty() ||
+                    it.name.lowercase().contains(normalizedQuery) ||
+                    it.categoryLabel.lowercase().contains(normalizedQuery)
+            }
+        }
     }
 
     private fun resolveUserHandleBySerial(serial: Long): UserHandle? {
@@ -342,6 +417,18 @@ class SystemRepository(private val context: Context) {
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         val isMuted = curVol == 0
+        val maxRingVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(1)
+        val curRingVol = audioManager.getStreamVolume(AudioManager.STREAM_RING)
+        val maxAlarmVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+        val curAlarmVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+
+        val brightness = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        }.getOrDefault(140).coerceIn(0, 255)
+        val canWriteBrightness = runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+
+        val wifiDetails = readWifiDetails(isWifi)
+        val bluetoothDetails = readBluetoothDetails()
 
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
@@ -360,6 +447,48 @@ class SystemRepository(private val context: Context) {
             Build.MODEL
         ).distinct().joinToString(" ").ifBlank { "Android Device" }
 
+        val ringerMode = when (runCatching { audioManager.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)) {
+            AudioManager.RINGER_MODE_VIBRATE -> RingerModeOption.VIBRATE
+            AudioManager.RINGER_MODE_SILENT -> RingerModeOption.SILENT
+            else -> RingerModeOption.NORMAL
+        }
+
+        val displayManager = context.getSystemService(DisplayManager::class.java)
+        val defaultDisplay = runCatching { displayManager?.getDisplay(Display.DEFAULT_DISPLAY) }.getOrNull()
+        val connectedDisplaysCount = runCatching { displayManager?.displays?.size ?: 1 }.getOrDefault(1)
+        val resMetrics = context.resources.displayMetrics
+        val physicalMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { defaultDisplay?.mode }.getOrNull()
+        } else null
+        val screenW = (physicalMode?.physicalWidth ?: resMetrics.widthPixels).coerceAtLeast(1)
+        val screenH = (physicalMode?.physicalHeight ?: resMetrics.heightPixels).coerceAtLeast(1)
+        val refreshHz = (
+            physicalMode?.refreshRate?.roundToInt()
+                ?: runCatching { defaultDisplay?.refreshRate?.roundToInt() }.getOrNull()
+                ?: 60
+            ).coerceAtLeast(30)
+        val hdrTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            @Suppress("DEPRECATION")
+            runCatching { defaultDisplay?.hdrCapabilities?.supportedHdrTypes?.toList().orEmpty() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val hdrNames = hdrTypes.mapNotNull { type ->
+            when (type) {
+                Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "Dolby Vision"
+                Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> "HDR10+"
+                Display.HdrCapabilities.HDR_TYPE_HDR10 -> "HDR10"
+                Display.HdrCapabilities.HDR_TYPE_HLG -> "HLG"
+                else -> null
+            }
+        }.distinct()
+        val isHdrSupported = hdrNames.isNotEmpty()
+        val hdrTypesLabel = if (isHdrSupported) {
+            "Supported (${hdrNames.joinToString(", ")})"
+        } else {
+            "SDR (Standard dynamic range)"
+        }
+
         return SystemTelemetry(
             batteryPercent = batteryPercent.coerceIn(0, 100),
             isCharging = isCharging,
@@ -369,14 +498,334 @@ class SystemRepository(private val context: Context) {
             mediaVolume = curVol,
             maxMediaVolume = maxVol,
             isMuted = isMuted,
+            ringVolume = curRingVol,
+            maxRingVolume = maxRingVol,
+            alarmVolume = curAlarmVol,
+            maxAlarmVolume = maxAlarmVol,
+            ringerMode = ringerMode,
+            brightnessLevel = brightness,
+            canWriteBrightness = canWriteBrightness,
+            isBluetoothEnabled = bluetoothDetails.isEnabled,
+            wifiDetails = wifiDetails,
+            bluetoothDetails = bluetoothDetails,
+            hasTorch = torchCameraId != null,
             isFlashlightOn = torchEnabled,
+            torchMaxStrength = torchMaxStrength,
+            torchStrength = torchCurrentStrength,
             totalRamMb = totalRamMb,
             availableRamMb = availRamMb,
             totalStorageGb = totalGb,
             usedStorageGb = usedGb,
             deviceModel = model,
-            androidVersion = "Android ${Build.VERSION.RELEASE}"
+            androidVersion = "Android ${Build.VERSION.RELEASE}",
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
+            densityDpi = resMetrics.densityDpi,
+            refreshRateHz = refreshHz,
+            isHdrSupported = isHdrSupported,
+            hdrTypesLabel = hdrTypesLabel,
+            connectedDisplaysCount = connectedDisplaysCount
         )
+    }
+
+    private fun readWifiDetails(isWifiConnected: Boolean): WifiConnectionDetails {
+        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val isEnabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(isWifiConnected)
+        if (!isWifiConnected) {
+            return WifiConnectionDetails(isWifiEnabled = isEnabled, isConnected = false)
+        }
+        val activeNetwork = runCatching { connectivityManager.activeNetwork }.getOrNull()
+        val caps = activeNetwork?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
+        val linkProps = activeNetwork?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+        val wifiInfo: WifiInfo? = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                caps?.transportInfo as? WifiInfo
+            } else {
+                @Suppress("DEPRECATION")
+                wifiManager?.connectionInfo
+            }
+        }.getOrNull()
+
+        val rawSsid = wifiInfo?.ssid?.trim('"')
+        val cleanSsid = rawSsid?.takeIf {
+            it.isNotBlank() && !it.equals("<unknown ssid>", ignoreCase = true)
+        }
+        val linkSpeed = wifiInfo?.linkSpeed?.takeIf { it > 0 }
+        val freq = wifiInfo?.frequency?.takeIf { it > 0 }
+        val rssi = wifiInfo?.rssi ?: -60
+        val signalLevel = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wifiManager != null) {
+                wifiManager.calculateSignalLevel(rssi).coerceIn(0, 4)
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.calculateSignalLevel(rssi, 5).coerceIn(0, 4)
+            }
+        }.getOrDefault(3)
+        val ipAddress = linkProps?.linkAddresses
+            ?.mapNotNull { it.address as? Inet4Address }
+            ?.firstOrNull()
+            ?.hostAddress
+
+        return WifiConnectionDetails(
+            isWifiEnabled = isEnabled,
+            isConnected = true,
+            ssid = cleanSsid,
+            linkSpeedMbps = linkSpeed,
+            frequencyMhz = freq,
+            signalLevel = signalLevel,
+            ipAddress = ipAddress
+        )
+    }
+
+    fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isLocationEnabled(): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lm.isLocationEnabled
+            } else {
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }
+        }.getOrDefault(false)
+    }
+
+    fun hasBluetoothScanPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_SCAN
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            hasLocationPermission()
+        }
+    }
+
+    fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun readCachedWifiNetworks(connectedSsid: String?): List<WifiNetworkItem> {
+        if (!hasLocationPermission()) return emptyList()
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return emptyList()
+        val results: List<ScanResult> = runCatching { wm.scanResults.orEmpty() }.getOrDefault(emptyList())
+        val items = results.mapNotNull { sr ->
+            val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                sr.wifiSsid?.toString()?.trim('"')
+            } else {
+                @Suppress("DEPRECATION")
+                sr.SSID?.trim('"')
+            }?.takeIf { it.isNotBlank() && !it.equals("<unknown ssid>", ignoreCase = true) }
+                ?: return@mapNotNull null
+            val sig = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    wm.calculateSignalLevel(sr.level).coerceIn(0, 4)
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.calculateSignalLevel(sr.level, 5).coerceIn(0, 4)
+                }
+            }.getOrDefault(2)
+            val caps = sr.capabilities.orEmpty().uppercase()
+            val isSecured = caps.contains("WPA") || caps.contains("WEP") ||
+                caps.contains("SAE") || caps.contains("EAP")
+            WifiNetworkItem(
+                ssid = ssid,
+                bssid = sr.BSSID.orEmpty(),
+                signalLevel = sig,
+                frequencyMhz = sr.frequency.takeIf { it > 0 },
+                isSecured = isSecured,
+                isConnected = connectedSsid != null && ssid == connectedSsid
+            )
+        }
+        return dedupeAndSortWifiNetworks(items)
+    }
+
+    fun observeWifiScan(connectedSsid: String?): Flow<Pair<Boolean, List<WifiNetworkItem>>> = callbackFlow {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        if (wm == null || !hasLocationPermission()) {
+            trySend(false to emptyList())
+            close()
+            return@callbackFlow
+        }
+        val initial = readCachedWifiNetworks(connectedSsid)
+        trySend(true to initial)
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val updated = readCachedWifiNetworks(connectedSsid)
+                trySend(false to updated)
+            }
+        }
+        val filter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+
+        val started = runCatching {
+            @Suppress("DEPRECATION")
+            wm.startScan()
+        }.getOrDefault(false)
+        if (!started) {
+            trySend(false to initial)
+        }
+
+        awaitClose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun observeBluetoothDiscovery(): Flow<Pair<Boolean, BluetoothDeviceItem?>> = callbackFlow {
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = runCatching { btManager?.adapter }.getOrNull()
+        if (adapter == null || !adapter.isEnabled || !hasBluetoothScanPermission()) {
+            trySend(false to null)
+            close()
+            return@callbackFlow
+        }
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    BluetoothDevice.ACTION_FOUND -> {
+                        val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                        }
+                        if (device != null) {
+                            val name = if (hasBluetoothConnectPermission()) {
+                                runCatching { device.name }.getOrNull()
+                            } else null
+                            val displayName = name?.takeIf { it.isNotBlank() } ?: device.address ?: return
+                            val item = BluetoothDeviceItem(
+                                name = displayName,
+                                address = device.address.orEmpty(),
+                                categoryLabel = if (hasBluetoothConnectPermission()) {
+                                    describeBluetoothClass(device)
+                                } else "Nearby device",
+                                isPaired = false
+                            )
+                            trySend(true to item)
+                        }
+                    }
+                    BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                        trySend(false to null)
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+
+        runCatching {
+            if (adapter.isDiscovering) adapter.cancelDiscovery()
+            adapter.startDiscovery()
+        }.onSuccess { started ->
+            trySend(started to null)
+        }.onFailure {
+            trySend(false to null)
+        }
+
+        awaitClose {
+            runCatching {
+                if (hasBluetoothScanPermission() && adapter.isDiscovering) {
+                    adapter.cancelDiscovery()
+                }
+            }
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    fun toggleWifiOrOpenPanel(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null) {
+                val target = !wm.isWifiEnabled
+                val ok = runCatching {
+                    @Suppress("DEPRECATION")
+                    wm.isWifiEnabled = target
+                    true
+                }.getOrDefault(false)
+                if (ok) return if (target) "Wi-Fi turning on..." else "Wi-Fi turning off..."
+            }
+        }
+        openWifiPanel()
+        return null
+    }
+
+    fun createBluetoothEnableIntent(): Intent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+
+    @SuppressLint("MissingPermission")
+    private fun readBluetoothDetails(): BluetoothDetails {
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = runCatching { btManager?.adapter }.getOrNull()
+            ?: return BluetoothDetails(
+                hasAdapter = false,
+                isEnabled = false,
+                hasPermission = true,
+                hasScanPermission = hasBluetoothScanPermission()
+            )
+        val hasPerm = hasBluetoothConnectPermission()
+        val hasScanPerm = hasBluetoothScanPermission()
+        val isEnabled = runCatching { adapter.isEnabled }.getOrDefault(false)
+        if (!hasPerm) {
+            return BluetoothDetails(
+                hasAdapter = true,
+                isEnabled = isEnabled,
+                hasPermission = false,
+                hasScanPermission = hasScanPerm,
+                pairedDevices = emptyList()
+            )
+        }
+        val devices = runCatching {
+            adapter.bondedDevices.orEmpty().map { dev ->
+                BluetoothDeviceItem(
+                    name = dev.name?.takeIf { it.isNotBlank() } ?: dev.address,
+                    address = dev.address,
+                    categoryLabel = describeBluetoothClass(dev),
+                    isPaired = true
+                )
+            }.sortedBy { it.name.lowercase() }
+        }.getOrDefault(emptyList())
+
+        return BluetoothDetails(
+            hasAdapter = true,
+            isEnabled = isEnabled,
+            hasPermission = true,
+            hasScanPermission = hasScanPerm,
+            pairedDevices = devices
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun describeBluetoothClass(device: BluetoothDevice): String {
+        val major = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
+        return when (major) {
+            BluetoothClass.Device.Major.AUDIO_VIDEO -> "Audio device"
+            BluetoothClass.Device.Major.COMPUTER -> "Computer"
+            BluetoothClass.Device.Major.PHONE -> "Phone"
+            BluetoothClass.Device.Major.WEARABLE -> "Wearable"
+            BluetoothClass.Device.Major.PERIPHERAL -> "Keyboard / Mouse"
+            else -> "Paired device"
+        }
     }
 
     fun setMediaVolume(level: Int) {
@@ -384,6 +833,77 @@ class SystemRepository(private val context: Context) {
             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, level.coerceIn(0, max), 0)
         }
+    }
+
+    fun setRingVolume(level: Int) {
+        runCatching {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_RING)
+            audioManager.setStreamVolume(AudioManager.STREAM_RING, level.coerceIn(0, max), 0)
+        }
+    }
+
+    fun setAlarmVolume(level: Int) {
+        runCatching {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, level.coerceIn(0, max), 0)
+        }
+    }
+
+    /**
+     * Returns true if applied, or false if Do Not Disturb / Notification Policy access is required.
+     */
+    fun setRingerMode(option: RingerModeOption): Boolean {
+        val target = when (option) {
+            RingerModeOption.NORMAL -> AudioManager.RINGER_MODE_NORMAL
+            RingerModeOption.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
+            RingerModeOption.SILENT -> AudioManager.RINGER_MODE_SILENT
+        }
+        if (option == RingerModeOption.SILENT) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null && !nm.isNotificationPolicyAccessGranted) {
+                return false
+            }
+        }
+        return runCatching {
+            audioManager.ringerMode = target
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openNotificationPolicySettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { openSoundSettings() }
+    }
+
+    fun openLocationSettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { openSystemSettings() }
+    }
+
+    fun setSystemBrightness(level: Int): Boolean {
+        val clamped = level.coerceIn(0, 255)
+        if (!Settings.System.canWrite(context)) return false
+        return runCatching {
+            Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+                clamped
+            )
+            true
+        }.getOrDefault(false)
     }
 
     fun toggleMute() {
@@ -398,16 +918,36 @@ class SystemRepository(private val context: Context) {
         }
     }
 
-    fun toggleFlashlight(): Boolean {
+    fun setTorchEnabled(enabled: Boolean): Boolean {
         val id = torchCameraId ?: return false
         return runCatching {
-            torchEnabled = !torchEnabled
-            cameraManager?.setTorchMode(id, torchEnabled)
-            torchEnabled
+            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && torchMaxStrength > 1) {
+                cameraManager?.turnOnTorchWithStrengthLevel(id, torchCurrentStrength.coerceIn(1, torchMaxStrength))
+            } else {
+                cameraManager?.setTorchMode(id, enabled)
+            }
+            torchEnabled = enabled
+            enabled
         }.getOrElse {
             torchEnabled = false
             false
         }
+    }
+
+    fun setTorchStrength(level: Int): Int {
+        val clamped = level.coerceIn(1, torchMaxStrength.coerceAtLeast(1))
+        torchCurrentStrength = clamped
+        val id = torchCameraId ?: return clamped
+        if (torchEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && torchMaxStrength > 1) {
+            runCatching {
+                cameraManager?.turnOnTorchWithStrengthLevel(id, clamped)
+            }
+        }
+        return clamped
+    }
+
+    fun toggleFlashlight(): Boolean {
+        return setTorchEnabled(!torchEnabled)
     }
 
     fun launchApp(app: InstalledApp): Boolean {
@@ -483,6 +1023,24 @@ class SystemRepository(private val context: Context) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+        }
+    }
+
+    fun openAndroidAccountsSettings(): Boolean {
+        val primary = Intent(Settings.ACTION_SYNC_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(primary)
+            true
+        }.getOrElse {
+            runCatching {
+                val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                true
+            }.getOrDefault(false)
         }
     }
 
@@ -618,6 +1176,16 @@ class SystemRepository(private val context: Context) {
         }
     }
 
+    fun openWifiPanel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val panel = Intent(Settings.Panel.ACTION_WIFI).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(panel) }.isSuccess) return
+        }
+        openWifiSettings()
+    }
+
     fun openWifiSettings() {
         runCatching {
             context.startActivity(
@@ -642,12 +1210,170 @@ class SystemRepository(private val context: Context) {
         }
     }
 
-    fun openStorageSettings() {
+    fun openSoundSettings() {
         runCatching {
             context.startActivity(
-                Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }.onFailure { openSystemSettings() }
+    }
+
+    fun openBatterySettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.onFailure { openSystemSettings() }
+        }
+    }
+
+    fun openWriteSettingsPermission() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure { openDisplaySettings() }
+    }
+
+    fun openStorageSettings() {
+        launchSettingsAction(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+    }
+
+    private fun launchSettingsAction(
+        vararg actions: String,
+        fallback: () -> Unit = { openSystemSettings() }
+    ) {
+        for (action in actions) {
+            val started = runCatching {
+                context.startActivity(
+                    Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                true
+            }.getOrDefault(false)
+            if (started) return
+        }
+        fallback()
+    }
+
+    fun openNotificationsSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val openedAppNotif = runCatching {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (openedAppNotif) return
+        }
+        launchSettingsAction(Settings.ACTION_SOUND_SETTINGS)
+    }
+
+    fun openCastSettings() {
+        launchSettingsAction(Settings.ACTION_CAST_SETTINGS, fallback = { openWifiSettings() })
+    }
+
+    fun openAboutDeviceSettings() {
+        launchSettingsAction(Settings.ACTION_DEVICE_INFO_SETTINGS)
+    }
+
+    fun openInputKeyboardSettings() {
+        launchSettingsAction(Settings.ACTION_INPUT_METHOD_SETTINGS)
+    }
+
+    fun openCellularNetworkSettings() {
+        launchSettingsAction(
+            Settings.ACTION_NETWORK_OPERATOR_SETTINGS,
+            Settings.ACTION_DATA_ROAMING_SETTINGS,
+            Settings.ACTION_WIRELESS_SETTINGS
+        )
+    }
+
+    fun openAirplaneModeSettings() {
+        launchSettingsAction(
+            Settings.ACTION_AIRPLANE_MODE_SETTINGS,
+            Settings.ACTION_WIRELESS_SETTINGS
+        )
+    }
+
+    fun openHotspotTetheringSettings() {
+        launchSettingsAction(
+            "android.settings.TETHER_SETTINGS",
+            Settings.ACTION_WIRELESS_SETTINGS
+        )
+    }
+
+    fun openVpnSettings() {
+        launchSettingsAction(
+            Settings.ACTION_VPN_SETTINGS,
+            Settings.ACTION_WIRELESS_SETTINGS
+        )
+    }
+
+    fun openAllAppsSettings() {
+        launchSettingsAction(
+            Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS,
+            Settings.ACTION_APPLICATION_SETTINGS
+        )
+    }
+
+    fun openDefaultAppsSettings() {
+        launchSettingsAction(
+            Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
+            fallback = { openAllAppsSettings() }
+        )
+    }
+
+    fun openDateTimeSettings() {
+        launchSettingsAction(Settings.ACTION_DATE_SETTINGS)
+    }
+
+    fun openLanguageRegionSettings() {
+        launchSettingsAction(Settings.ACTION_LOCALE_SETTINGS)
+    }
+
+    fun openAccessibilitySettings() {
+        launchSettingsAction(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+    }
+
+    fun openCaptioningSettings() {
+        launchSettingsAction(
+            Settings.ACTION_CAPTIONING_SETTINGS,
+            fallback = { openAccessibilitySettings() }
+        )
+    }
+
+    fun openSecuritySettings() {
+        launchSettingsAction(Settings.ACTION_SECURITY_SETTINGS)
+    }
+
+    fun openPrivacySettings() {
+        launchSettingsAction(
+            Settings.ACTION_PRIVACY_SETTINGS,
+            Settings.ACTION_SECURITY_SETTINGS
+        )
+    }
+
+    fun openBatteryOptimizationSettings() {
+        launchSettingsAction(
+            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
+            fallback = { openBatterySettings() }
+        )
+    }
+
+    fun openSystemUpdateSettings() {
+        launchSettingsAction(
+            "android.settings.SYSTEM_UPDATE_SETTINGS",
+            Settings.ACTION_DEVICE_INFO_SETTINGS
+        )
     }
 
     fun openDocumentFolder(mimeType: String) {

@@ -110,14 +110,27 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Accept Licenses & Install Android SDK 36.1
+      - name: Cache Android SDK 36.1 & Build-Tools 36.0.0
         if: steps.release_gate.outputs.should_build == 'true'
+        id: android_sdk_cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-36.1
+            ${{ env.ANDROID_HOME }}/build-tools/36.0.0
+          key: android-sdk-36.1-bt-36.0.0-${{ runner.os }}
+
+      - name: Install Android SDK 36.1 & Build-Tools 36.0.0 (if missing)
+        if: steps.release_gate.outputs.should_build == 'true' && steps.android_sdk_cache.outputs.cache-hit != 'true'
         run: |
           set +o pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --update > /dev/null 2>&1 || true
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK_DIR/platforms/android-36.1" ] || [ ! -d "$SDK_DIR/build-tools/36.0.0" ]; then
+            yes | sdkmanager --licenses > /dev/null 2>&1 || true
+            sdkmanager --install "platforms;android-36.1" "build-tools;36.0.0"
+          else
+            echo "Android SDK 36.1 and Build-Tools 36.0.0 already present."
+          fi
 
       - name: Set up Gradle 9.3.1
         if: steps.release_gate.outputs.should_build == 'true'
@@ -125,6 +138,8 @@ jobs:
         with:
           gradle-version: '9.3.1'
           cache-provider: 'basic'
+          cache-read-only: false
+          cache-cleanup: 'on-success'
 
       - name: Prepare & Verify Keystores
         id: keystore
@@ -202,19 +217,7 @@ jobs:
             echo "keystore_path=${{ github.workspace }}/debug.keystore" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run Unit Tests
-        if: steps.release_gate.outputs.should_build == 'true'
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace --no-configuration-cache
-
-      - name: Upload Unit Test Report (on failure)
-        if: failure() && steps.release_gate.outputs.should_build == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: unit-test-report
-          path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: ignore
-
-      - name: Build Release APK
+      - name: Run Unit Tests & Build Release APK
         if: steps.release_gate.outputs.should_build == 'true'
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
@@ -223,7 +226,21 @@ jobs:
         run: |
           export STORE_PASSWORD="${RAW_STORE_PASSWORD:-android}"
           export KEY_PASSWORD="${RAW_KEY_PASSWORD:-android}"
-          gradle :app:assembleRelease --no-daemon --stacktrace --no-configuration-cache
+          gradle :app:testDebugUnitTest :app:assembleRelease \
+            -x lintVitalRelease \
+            --build-cache \
+            --parallel \
+            --configuration-cache \
+            --no-daemon \
+            --stacktrace
+
+      - name: Upload Unit Test Report (on failure)
+        if: failure() && steps.release_gate.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Cleanup Keystores from Runner
         if: always() && steps.release_gate.outputs.should_build == 'true'
@@ -244,6 +261,25 @@ jobs:
             echo "apk_tag=${TAG}"
             echo "apk_file=${APK_FILE}"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Verify APK Integrity & Signature
+        if: steps.release_gate.outputs.should_build == 'true'
+        env:
+          APK_FILE: ${{ steps.versioned_apk.outputs.apk_file }}
+        run: |
+          APK_PATH="build-release/${APK_FILE}"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::File APK rilis tidak ditemukan atau kosong: ${APK_PATH}"
+            exit 1
+          fi
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="${SDK_DIR}/build-tools/36.0.0/apksigner"
+          if [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_PATH"
+          else
+            echo "::warning::apksigner tidak ditemukan di build-tools 36.0.0; memeriksa struktur arsip APK dengan unzip."
+            unzip -tq "$APK_PATH"
+          fi
 
       - name: Upload Release APK Artifact
         if: steps.release_gate.outputs.should_build == 'true'

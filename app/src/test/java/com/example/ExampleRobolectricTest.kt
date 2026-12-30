@@ -172,20 +172,42 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("window_FILE_EXPLORER").assertDoesNotExist()
     }
 
+    private fun openSettingsCategory(tag: String) {
+        val hasDrawerButton = composeRule
+            .onAllNodes(androidx.compose.ui.test.hasTestTag("settings_drawer_button"))
+            .fetchSemanticsNodes().isNotEmpty()
+        if (hasDrawerButton) {
+            composeRule.onNodeWithTag("settings_drawer_button").performClick()
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+        composeRule.waitForIdle()
+    }
+
     @Test
-    fun `safe home launcher dialog and github update settings work cleanly`() {
+    fun `windows 11 settings hero rename, safe home dialog, and github update work cleanly`() {
         composeRule.waitForIdle()
 
-        // Open Personalize window from desktop shortcut
+        // Open Settings window from desktop shortcut (opens Personalization), switch to System & verify Hero Card
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("window_SETTINGS_PERSONALIZE").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_home_launcher_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_github_update_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_github_repo_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("win11_settings_window").assertIsDisplayed()
 
-        // Open Safe Home Chooser Dialog
-        composeRule.onNodeWithTag("settings_set_default_home").performScrollTo().performClick()
+        openSettingsCategory("settings_tab_SYSTEM")
+        composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_hero_avatar_button").assertIsDisplayed()
+
+        // Inline Rename on System Hero Card
+        composeRule.onNodeWithTag("settings_hero_rename_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_hero_rename_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_hero_rename_save").performClick()
+        composeRule.waitForIdle()
+
+        // Navigate to Apps -> open Safe Home Chooser Dialog
+        openSettingsCategory("settings_tab_APPS")
+        composeRule.onNodeWithTag("settings_row_apps_home").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("safe_home_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("safe_home_confirm_button").assertIsDisplayed()
@@ -195,6 +217,11 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("safe_home_preview_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("safe_home_dialog").assertDoesNotExist()
+
+        // Navigate to Windows Update tab & verify GitHub update rows
+        openSettingsCategory("settings_tab_WINDOWS_UPDATE")
+        composeRule.onNodeWithTag("settings_row_upd_check").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_row_upd_repo").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -208,27 +235,29 @@ class ExampleRobolectricTest {
         val initialBarBounds = composeRule.onNodeWithTag("win11_taskbar").getBoundsInRoot()
         val initialBarHeight = initialBarBounds.bottom - initialBarBounds.top
 
-        // Open Personalize -> scroll to Taskbar Personalization card
+        // Open Settings (Personalization) -> open Taskbar Settings window
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_taskbar_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_row_pers_taskbar").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("window_TASKBAR_PANEL_SETTINGS").assertIsDisplayed()
 
         // Change height preset to Tall (64 dp)
-        composeRule.onNodeWithTag("settings_taskbar_height_preset_64").performScrollTo().performClick()
+        composeRule.onNodeWithTag("selector_height_preset_64").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             val bounds = composeRule.onNodeWithTag("win11_taskbar").getBoundsInRoot()
             (bounds.bottom - bounds.top) > initialBarHeight
         }
 
         // Toggle Task View component visibility off
-        composeRule.onNodeWithTag("settings_toggle_taskbar_task_view").performScrollTo().performClick()
+        composeRule.onNodeWithTag("selector_toggle_task_view").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("taskbar_task_view_button"))
                 .fetchSemanticsNodes().isEmpty()
         }
 
         // Toggle Network indicator off
-        composeRule.onNodeWithTag("settings_toggle_tray_network").performScrollTo().performClick()
+        composeRule.onNodeWithTag("selector_toggle_network").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             composeRule.onAllNodes(
                 androidx.compose.ui.test.hasTestTag("tray_wifi_indicator"),
@@ -237,7 +266,7 @@ class ExampleRobolectricTest {
         }
 
         // Reset taskbar defaults restores components
-        composeRule.onNodeWithTag("settings_taskbar_reset").performScrollTo().performClick()
+        composeRule.onNodeWithTag("selector_reset_button").performClick()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("taskbar_task_view_button"))
                 .fetchSemanticsNodes().isNotEmpty() &&
@@ -266,14 +295,13 @@ class ExampleRobolectricTest {
     fun `floating taskbar and panel settings window lets user toggle navbar and panels independently`() {
         composeRule.waitForIdle()
 
-        // Open Personalize as a floating window -> verify Hide Navbar switch -> open floating Panel & Taskbar window
+        // Open Settings (Personalization) -> verify resize handle -> open Taskbar & Panel Settings window
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("window_SETTINGS_PERSONALIZE").assertIsDisplayed()
         composeRule.onNodeWithTag("window_resize_br_SETTINGS_PERSONALIZE").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_toggle_hide_navbar").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_open_panel_selector").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_row_pers_taskbar").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // Verify Taskbar & Panel Settings opens inside a floating Win11WindowFrame
@@ -358,10 +386,10 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         val context = ApplicationProvider.getApplicationContext<Context>()
 
-        // 1. Open Personalize -> tap "Tambah Widget Aplikasi ke Desktop..."
+        // 1. Open Settings (Personalization) -> tap Desktop widgets row
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_open_widget_picker").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_row_pers_widgets").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("win11_widget_picker_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("widget_picker_search").assertIsDisplayed()
@@ -427,5 +455,71 @@ class ExampleRobolectricTest {
             composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("desktop_widget_77"))
                 .fetchSemanticsNodes().isEmpty()
         }
+    }
+
+    @Test
+    fun `system display subpage renders windows 11 controls, night light overlay, and related pages`() {
+        composeRule.waitForIdle()
+
+        // Open Settings -> System -> Display
+        composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
+        composeRule.waitForIdle()
+        openSettingsCategory("settings_tab_SYSTEM")
+        composeRule.onNodeWithTag("settings_row_sys_display").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Verify System > Display breadcrumb and core cards
+        composeRule.onNodeWithTag("settings_display_subpage").assertIsDisplayed()
+        composeRule.onNodeWithTag("display_breadcrumb_system").assertIsDisplayed()
+        composeRule.onNodeWithTag("display_breadcrumb_current").assertIsDisplayed()
+        composeRule.onNodeWithTag("display_brightness_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("display_night_light_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("display_hdr_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("display_scale_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("display_resolution_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("display_orientation_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("display_multiple_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("display_related_advanced").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("display_related_graphics").performScrollTo().assertIsDisplayed()
+
+        // Related support help section must be omitted
+        composeRule.onNodeWithText("Related support").assertDoesNotExist()
+
+        // Toggle Night Light on and verify overlay + warmth slider appear
+        composeRule.onNodeWithTag("display_night_light_switch").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("night_light_overlay"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("display_night_light_warmth").performScrollTo().assertIsDisplayed()
+
+        // Open Scale dropdown and pick 125% (Large)
+        composeRule.onNodeWithTag("display_scale_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("125% (Large)").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("125% (Large)").assertIsDisplayed()
+
+        // Open Display orientation dropdown and pick Portrait
+        composeRule.onNodeWithTag("display_orientation_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Portrait").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Portrait").assertIsDisplayed()
+
+        // Navigate into Related settings -> Advanced display and then back via title bar
+        composeRule.onNodeWithTag("display_related_advanced").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("display_advanced_info_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh rate").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_title_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("display_brightness_card").assertIsDisplayed()
+
+        // Back again returns to System root
+        composeRule.onNodeWithTag("settings_title_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
     }
 }

@@ -126,9 +126,37 @@ enum class DesktopWindowType(val defaultTitle: String) {
     FILE_EXPLORER("File Explorer"),
     THIS_PC("This PC"),
     USER_FILES("User Files"),
-    SETTINGS_PERSONALIZE("Settings — Personalization"),
+    SETTINGS_PERSONALIZE("Settings"),
     TASKBAR_PANEL_SETTINGS("Taskbar & Panel Settings"),
     RECYCLE_BIN_APPS("Installed Apps Manager")
+}
+
+enum class Win11SettingsSection(val label: String) {
+    SYSTEM("System"),
+    BLUETOOTH("Bluetooth & devices"),
+    NETWORK("Network & internet"),
+    PERSONALIZATION("Personalization"),
+    APPS("Apps"),
+    ACCOUNTS("Accounts"),
+    TIME_LANGUAGE("Time & language"),
+    GAMING("Gaming"),
+    ACCESSIBILITY("Accessibility"),
+    PRIVACY_SECURITY("Privacy & security"),
+    WINDOWS_UPDATE("Windows Update")
+}
+
+enum class Win11SettingsSubPage {
+    NONE,
+    DISPLAY,
+    ADVANCED_DISPLAY,
+    GRAPHICS
+}
+
+enum class DisplayOrientationMode(val label: String) {
+    AUTO("Auto (System)"),
+    LANDSCAPE("Landscape"),
+    PORTRAIT("Portrait"),
+    REVERSE_LANDSCAPE("Landscape (flipped)")
 }
 
 @Immutable
@@ -140,6 +168,66 @@ data class DesktopWindowState(
 )
 
 @Immutable
+data class WifiConnectionDetails(
+    val isWifiEnabled: Boolean = false,
+    val isConnected: Boolean = false,
+    val ssid: String? = null,
+    val linkSpeedMbps: Int? = null,
+    val frequencyMhz: Int? = null,
+    val signalLevel: Int = 0,
+    val ipAddress: String? = null
+)
+
+@Immutable
+data class WifiNetworkItem(
+    val ssid: String,
+    val bssid: String,
+    val signalLevel: Int = 0,
+    val frequencyMhz: Int? = null,
+    val isSecured: Boolean = false,
+    val isConnected: Boolean = false
+)
+
+@Immutable
+data class WifiScanState(
+    val networks: List<WifiNetworkItem> = emptyList(),
+    val isScanning: Boolean = false,
+    val hasLocationPermission: Boolean = false,
+    val isLocationEnabled: Boolean = true,
+    val statusMessage: String? = null
+)
+
+@Immutable
+data class BluetoothDeviceItem(
+    val name: String,
+    val address: String,
+    val categoryLabel: String = "Paired device",
+    val isPaired: Boolean = true
+)
+
+@Immutable
+data class BluetoothDetails(
+    val hasAdapter: Boolean = false,
+    val isEnabled: Boolean = false,
+    val hasPermission: Boolean = false,
+    val hasScanPermission: Boolean = false,
+    val pairedDevices: List<BluetoothDeviceItem> = emptyList()
+)
+
+@Immutable
+data class BluetoothScanState(
+    val isScanning: Boolean = false,
+    val discoveredDevices: List<BluetoothDeviceItem> = emptyList(),
+    val statusMessage: String? = null
+)
+
+enum class RingerModeOption(val label: String) {
+    NORMAL("Normal"),
+    VIBRATE("Vibrate"),
+    SILENT("Silent")
+}
+
+@Immutable
 data class SystemTelemetry(
     val batteryPercent: Int = 85,
     val isCharging: Boolean = false,
@@ -149,13 +237,34 @@ data class SystemTelemetry(
     val mediaVolume: Int = 7,
     val maxMediaVolume: Int = 15,
     val isMuted: Boolean = false,
+    val ringVolume: Int = 5,
+    val maxRingVolume: Int = 7,
+    val alarmVolume: Int = 5,
+    val maxAlarmVolume: Int = 7,
+    val ringerMode: RingerModeOption = RingerModeOption.NORMAL,
+    val brightnessLevel: Int = 140,
+    val canWriteBrightness: Boolean = false,
+    val isBluetoothEnabled: Boolean = false,
+    val wifiDetails: WifiConnectionDetails = WifiConnectionDetails(),
+    val bluetoothDetails: BluetoothDetails = BluetoothDetails(),
+    val hasTorch: Boolean = false,
     val isFlashlightOn: Boolean = false,
+    val torchMaxStrength: Int = 1,
+    val torchStrength: Int = 1,
+    val isTorchSosActive: Boolean = false,
     val totalRamMb: Long = 8192L,
     val availableRamMb: Long = 4096L,
     val totalStorageGb: Float = 128f,
     val usedStorageGb: Float = 42f,
     val deviceModel: String = "Android PC",
-    val androidVersion: String = "15"
+    val androidVersion: String = "15",
+    val screenWidthPx: Int = 1080,
+    val screenHeightPx: Int = 2400,
+    val densityDpi: Int = 420,
+    val refreshRateHz: Int = 60,
+    val isHdrSupported: Boolean = false,
+    val hdrTypesLabel: String = "SDR (Standard)",
+    val connectedDisplaysCount: Int = 1
 )
 
 @Immutable
@@ -189,6 +298,7 @@ data class LauncherPreferences(
     val hideSystemStatusBar: Boolean = false,
     val hideSystemNavBar: Boolean = false,
     val userName: String = "Administrator",
+    val userAvatarUri: String? = null,
     val pinnedStartPackages: List<String> = emptyList(),
     val pinnedTaskbarPackages: List<String> = emptyList(),
     val desktopAppPackages: List<String> = emptyList(),
@@ -199,7 +309,10 @@ data class LauncherPreferences(
     val githubRepoSlug: String = "",
     val autoCheckUpdates: Boolean = true,
     val desktopShortcutOrder: List<String> = emptyList(),
-    val desktopWidgets: List<DesktopWidget> = emptyList()
+    val desktopWidgets: List<DesktopWidget> = emptyList(),
+    val nightLightEnabled: Boolean = false,
+    val nightLightWarmth: Float = 0.35f,
+    val displayOrientation: DisplayOrientationMode = DisplayOrientationMode.AUTO
 )
 
 @Immutable

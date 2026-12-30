@@ -46,6 +46,7 @@ fun Win11LockScreen(
     use24HourClock: Boolean,
     telemetry: SystemTelemetry,
     userName: String,
+    userAvatarUri: String? = null,
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -101,6 +102,7 @@ fun Win11LockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Win11UserAvatar(avatarUri = userAvatarUri, size = 56.dp)
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(24.dp))

@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.DesktopIconSize
 import com.example.model.DesktopWidget
+import com.example.model.DisplayOrientationMode
 import com.example.model.LauncherPreferences
 import com.example.model.TaskbarAlignment
 import com.example.model.TaskbarIconSize
@@ -57,6 +58,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val HIDE_SYSTEM_STATUS_BAR = booleanPreferencesKey("hide_system_status_bar")
         val HIDE_SYSTEM_NAV_BAR = booleanPreferencesKey("hide_system_nav_bar")
         val USER_NAME = stringPreferencesKey("user_name")
+        val USER_AVATAR_URI = stringPreferencesKey("user_avatar_uri")
         val PINNED_START_PACKAGES = stringPreferencesKey("pinned_start_packages")
         val PINNED_TASKBAR_PACKAGES = stringPreferencesKey("pinned_taskbar_packages")
         val DESKTOP_APP_PACKAGES = stringPreferencesKey("desktop_app_packages")
@@ -69,6 +71,9 @@ class LauncherPreferencesRepository(private val context: Context) {
         val PENDING_UPDATE_CLEANUP_PATH = stringPreferencesKey("pending_update_cleanup_path")
         val DESKTOP_SHORTCUT_ORDER = stringPreferencesKey("desktop_shortcut_order")
         val DESKTOP_WIDGETS = stringPreferencesKey("desktop_widgets")
+        val NIGHT_LIGHT_ENABLED = booleanPreferencesKey("night_light_enabled")
+        val NIGHT_LIGHT_WARMTH = floatPreferencesKey("night_light_warmth")
+        val DISPLAY_ORIENTATION = stringPreferencesKey("display_orientation")
     }
 
     val preferencesFlow: Flow<LauncherPreferences> = context.launcherDataStore.data.map { prefs ->
@@ -114,6 +119,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             hideSystemStatusBar = prefs[Keys.HIDE_SYSTEM_STATUS_BAR] ?: false,
             hideSystemNavBar = prefs[Keys.HIDE_SYSTEM_NAV_BAR] ?: false,
             userName = prefs[Keys.USER_NAME]?.takeIf { it.isNotBlank() } ?: "Administrator",
+            userAvatarUri = prefs[Keys.USER_AVATAR_URI]?.takeIf { it.isNotBlank() },
             pinnedStartPackages = decodeList(prefs[Keys.PINNED_START_PACKAGES]),
             pinnedTaskbarPackages = decodeList(prefs[Keys.PINNED_TASKBAR_PACKAGES]),
             desktopAppPackages = decodeList(prefs[Keys.DESKTOP_APP_PACKAGES]),
@@ -124,7 +130,12 @@ class LauncherPreferencesRepository(private val context: Context) {
             githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: "",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             desktopShortcutOrder = decodeList(prefs[Keys.DESKTOP_SHORTCUT_ORDER]),
-            desktopWidgets = decodeWidgets(prefs[Keys.DESKTOP_WIDGETS])
+            desktopWidgets = decodeWidgets(prefs[Keys.DESKTOP_WIDGETS]),
+            nightLightEnabled = prefs[Keys.NIGHT_LIGHT_ENABLED] ?: false,
+            nightLightWarmth = (prefs[Keys.NIGHT_LIGHT_WARMTH] ?: 0.35f).coerceIn(0.10f, 0.75f),
+            displayOrientation = prefs[Keys.DISPLAY_ORIENTATION]?.let { name ->
+                DisplayOrientationMode.entries.firstOrNull { it.name == name }
+            } ?: DisplayOrientationMode.AUTO
         )
     }
 
@@ -271,9 +282,33 @@ class LauncherPreferencesRepository(private val context: Context) {
         context.launcherDataStore.edit { it[Keys.HIDE_SYSTEM_NAV_BAR] = hide }
     }
 
+    suspend fun setNightLightEnabled(enabled: Boolean) {
+        context.launcherDataStore.edit { it[Keys.NIGHT_LIGHT_ENABLED] = enabled }
+    }
+
+    suspend fun setNightLightWarmth(warmth: Float) {
+        context.launcherDataStore.edit {
+            it[Keys.NIGHT_LIGHT_WARMTH] = warmth.coerceIn(0.10f, 0.75f)
+        }
+    }
+
+    suspend fun setDisplayOrientation(mode: DisplayOrientationMode) {
+        context.launcherDataStore.edit { it[Keys.DISPLAY_ORIENTATION] = mode.name }
+    }
+
     suspend fun setUserName(name: String) {
         context.launcherDataStore.edit {
             it[Keys.USER_NAME] = name.trim().ifEmpty { "Administrator" }
+        }
+    }
+
+    suspend fun setUserAvatarUri(uri: String?) {
+        context.launcherDataStore.edit {
+            if (uri.isNullOrBlank()) {
+                it.remove(Keys.USER_AVATAR_URI)
+            } else {
+                it[Keys.USER_AVATAR_URI] = uri
+            }
         }
     }
 
