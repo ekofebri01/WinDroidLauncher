@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Label versi APK artifact (contoh: v1.1.0, kosongkan untuk auto dari build.gradle.kts)'
+        description: 'Label versi APK artifact (contoh: v1.1.1, kosongkan untuk auto dari build.gradle.kts)'
         required: false
         default: ''
 
@@ -148,18 +148,26 @@ jobs:
         run: rm -f "${{ github.workspace }}/my-upload-key.jks" "${{ github.workspace }}/debug.keystore"
 
       - name: Prepare Versioned Release APK
+        id: versioned_apk
+        env:
+          INPUT_RELEASE_VERSION: ${{ github.event.inputs.release_version }}
         run: |
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
-          elif [ -n "${{ github.event.inputs.release_version }}" ]; then
-            TAG="${{ github.event.inputs.release_version }}"
+          elif [ -n "$INPUT_RELEASE_VERSION" ]; then
+            TAG="$INPUT_RELEASE_VERSION"
           else
             APP_VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v${APP_VER:-1.1.0}"
+            TAG="v${APP_VER:-1.1.1}"
           fi
+          APK_FILE="win11-launcher-${TAG}.apk"
           mkdir -p build-release
-          cp app/build/outputs/apk/release/app-release.apk "build-release/win11-launcher-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "build-release/${APK_FILE}"
           ls -lh build-release/
+          {
+            echo "apk_tag=${TAG}"
+            echo "apk_file=${APK_FILE}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v6
@@ -173,3 +181,26 @@ jobs:
         with:
           files: build-release/win11-launcher-*.apk
           generate_release_notes: true
+
+      - name: Summarize Build Output
+        env:
+          APK_TAG: ${{ steps.versioned_apk.outputs.apk_tag }}
+          APK_FILE: ${{ steps.versioned_apk.outputs.apk_file }}
+        run: |
+          {
+            echo "### Build APK Rilis Berhasil"
+            echo ""
+            echo "- **File APK:** \`${APK_FILE}\`"
+            echo "- **Artifact:** Tersedia di halaman run ini → bagian **Artifacts** → \`win11-launcher-release-apk\`"
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              echo "- **GitHub Release:** Dipublikasikan untuk tag \`${APK_TAG}\` dengan lampiran APK."
+            else
+              echo "- **GitHub Release:** Sengaja dilewati karena build dijalankan manual (bukan dari tag \`v*\`)."
+              echo ""
+              echo "Untuk membuat halaman **Release** resmi beserta file APK, jalankan:"
+              echo "\`\`\`bash"
+              echo "git tag ${APK_TAG}"
+              echo "git push origin ${APK_TAG}"
+              echo "\`\`\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

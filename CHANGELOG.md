@@ -4,6 +4,16 @@ Semua perubahan penting pada proyek **Win11 Launcher** didokumentasikan di file 
 
 Format changelog mengacu pada [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan penomoran versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-30
+
+### Fixed
+- **Perbaikan Pipeline Build & Rilis GitHub Actions (`android-release.yml`)**
+  - Menambahkan dukungan secret **`KEY_ALIAS`** kustom (misalnya `windroid`) dengan pemetaan sementara ke `upload` di runner agar signature/fingerprint APK tetap identik tanpa mengubah file `.jks` asli maupun konfigurasi Gradle.
+  - Memastikan instalasi eksplisit `platforms;android-36.1` dan `build-tools;36.0.0`, validasi pra-build keystore melalui `keytool -list -storepass:env`, serta pemisahan langkah **Run Unit Tests** dan **Build Release APK**.
+  - Menambahkan ringkasan otomatis di halaman **Summary** GitHub Actions untuk menampilkan lokasi unduhan artifact APK dan status publikasi GitHub Release pada tag `v*`.
+- **Build Release APK v1.1.1**
+  - Menaikkan versi ke `1.1.1` (`versionCode = 6`).
+
 ## [1.1.0] - 2026-12-29
 
 ### Changed
