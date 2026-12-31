@@ -19,7 +19,9 @@ import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.GitHubUpdateRepository
 import com.example.data.LauncherPreferencesRepository
+import com.example.model.DesktopIconSize
 import com.example.model.DesktopWidget
+import com.example.model.DisplayOrientationMode
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -512,67 +514,93 @@ class ExampleRobolectricTest {
     @Test
     fun `system display subpage renders windows 11 controls, night light overlay, and related pages`() {
         passBootAndLogin()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = LauncherPreferencesRepository(context)
 
-        // Open Settings -> System -> Display
-        composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
-        composeRule.waitForIdle()
-        openSettingsCategory("settings_tab_SYSTEM")
-        composeRule.onNodeWithTag("settings_row_sys_display").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        try {
+            // Open Settings -> System -> Display
+            composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
+            composeRule.waitForIdle()
+            openSettingsCategory("settings_tab_SYSTEM")
+            composeRule.onNodeWithTag("settings_row_sys_display").performScrollTo().performClick()
+            composeRule.waitForIdle()
 
-        // Verify System > Display breadcrumb and core cards
-        composeRule.onNodeWithTag("settings_display_subpage").assertIsDisplayed()
-        composeRule.onNodeWithTag("display_breadcrumb_system").assertIsDisplayed()
-        composeRule.onNodeWithTag("display_breadcrumb_current").assertIsDisplayed()
-        composeRule.onNodeWithTag("display_brightness_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("display_night_light_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("display_hdr_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("display_scale_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("display_resolution_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("display_orientation_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("display_multiple_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("display_related_advanced").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("display_related_graphics").performScrollTo().assertIsDisplayed()
+            // Verify System > Display breadcrumb and core cards
+            composeRule.onNodeWithTag("settings_display_subpage").assertIsDisplayed()
+            composeRule.onNodeWithTag("display_breadcrumb_system").assertIsDisplayed()
+            composeRule.onNodeWithTag("display_breadcrumb_current").assertIsDisplayed()
+            composeRule.onNodeWithTag("display_brightness_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("display_night_light_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("display_hdr_card").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("display_scale_card").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("display_resolution_card").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("display_orientation_card").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("display_multiple_card").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("display_related_advanced").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("display_related_graphics").performScrollTo().assertIsDisplayed()
 
-        // Related support help section must be omitted
-        composeRule.onNodeWithText("Related support").assertDoesNotExist()
+            // Related support help section must be omitted
+            composeRule.onNodeWithText("Related support").assertDoesNotExist()
 
-        // Toggle Night Light on and verify overlay + warmth slider appear
-        composeRule.onNodeWithTag("display_night_light_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000L) {
-            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("night_light_overlay"))
-                .fetchSemanticsNodes().isNotEmpty()
+            // Toggle Night Light on and verify overlay + warmth slider appear
+            composeRule.onNodeWithTag("display_night_light_switch").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("night_light_overlay"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("display_night_light_warmth").performScrollTo().assertIsDisplayed()
+
+            // Open Scale dropdown and pick 125% (Large)
+            composeRule.onNodeWithTag("display_scale_dropdown").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasText("125% (Large)"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("125% (Large)").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(
+                    androidx.compose.ui.test.hasTestTag("display_scale_dropdown") and
+                        androidx.compose.ui.test.hasText("125% (Large)")
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("display_scale_dropdown").performScrollTo().assertIsDisplayed()
+
+            // Open Display orientation dropdown and pick Portrait
+            composeRule.onNodeWithTag("display_orientation_dropdown").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasText("Portrait"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Portrait").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(
+                    androidx.compose.ui.test.hasTestTag("display_orientation_dropdown") and
+                        androidx.compose.ui.test.hasText("Portrait")
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("display_orientation_dropdown").performScrollTo().assertIsDisplayed()
+
+            // Navigate into Related settings -> Advanced display and then back via title bar
+            composeRule.onNodeWithTag("display_related_advanced").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("display_advanced_info_card").assertIsDisplayed()
+            composeRule.onNodeWithText("Refresh rate").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("settings_title_back_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("display_brightness_card").assertIsDisplayed()
+
+            // Back again returns to System root
+            composeRule.onNodeWithTag("settings_title_back_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
+        } finally {
+            runBlocking {
+                repo.setNightLightEnabled(false)
+                repo.setDesktopIconSize(DesktopIconSize.MEDIUM)
+                repo.setDisplayOrientation(DisplayOrientationMode.AUTO)
+            }
         }
-        composeRule.onNodeWithTag("display_night_light_warmth").performScrollTo().assertIsDisplayed()
-
-        // Open Scale dropdown and pick 125% (Large)
-        composeRule.onNodeWithTag("display_scale_dropdown").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("125% (Large)").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("125% (Large)").assertIsDisplayed()
-
-        // Open Display orientation dropdown and pick Portrait
-        composeRule.onNodeWithTag("display_orientation_dropdown").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Portrait").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Portrait").assertIsDisplayed()
-
-        // Navigate into Related settings -> Advanced display and then back via title bar
-        composeRule.onNodeWithTag("display_related_advanced").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("display_advanced_info_card").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh rate").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("settings_title_back_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("display_brightness_card").assertIsDisplayed()
-
-        // Back again returns to System root
-        composeRule.onNodeWithTag("settings_title_back_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
     }
 
     @Test
