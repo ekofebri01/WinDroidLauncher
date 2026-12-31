@@ -3,14 +3,17 @@ package com.example
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
@@ -18,6 +21,7 @@ import com.example.data.GitHubUpdateRepository
 import com.example.data.LauncherPreferencesRepository
 import com.example.model.DesktopWidget
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -42,9 +47,27 @@ class ExampleRobolectricTest {
         assertEquals("Win11 Launcher", appName)
     }
 
+    private fun passBootAndLogin() {
+        composeRule.waitForIdle()
+        ShadowLooper.idleMainLooper(2_200L, TimeUnit.MILLISECONDS)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("win11_sign_in_button"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("win11_sign_in_button").performClick()
+        ShadowLooper.idleMainLooper(600L, TimeUnit.MILLISECONDS)
+        composeRule.waitUntil(timeoutMillis = 4_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("win11_login_screen"))
+                .fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("win11_taskbar"))
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
     @Test
     fun `taskbar and desktop shortcuts render and open floating resizable file explorer`() {
-        composeRule.waitForIdle()
+        passBootAndLogin()
         composeRule.onNodeWithTag("win11_taskbar").assertIsDisplayed()
         composeRule.onNodeWithTag("win11_system_tray").assertIsDisplayed()
         composeRule.onNodeWithTag("tray_wifi_indicator", useUnmergedTree = true).assertIsDisplayed()
@@ -186,7 +209,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `windows 11 settings hero rename, safe home dialog, and github update work cleanly`() {
-        composeRule.waitForIdle()
+        passBootAndLogin()
 
         // Open Settings window from desktop shortcut (opens Personalization), switch to System & verify Hero Card
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
@@ -226,7 +249,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `widget button is removed from taskbar and taskbar personalization updates height and components`() {
-        composeRule.waitForIdle()
+        passBootAndLogin()
 
         // Widget button is removed from taskbar
         composeRule.onNodeWithTag("taskbar_widgets_button").assertDoesNotExist()
@@ -293,7 +316,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `floating taskbar and panel settings window lets user toggle navbar and panels independently`() {
-        composeRule.waitForIdle()
+        passBootAndLogin()
 
         // Open Settings (Personalization) -> verify resize handle -> open Taskbar & Panel Settings window
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
@@ -348,7 +371,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `windows 11 system tray shows fluent indicators and flyouts`() {
-        composeRule.waitForIdle()
+        passBootAndLogin()
 
         // Verify all Windows 11 System Tray clusters are displayed
         composeRule.onNodeWithTag("tray_hidden_icons_button").assertIsDisplayed()
@@ -383,7 +406,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `desktop app widget can be added via picker, resized freely, and removed`() {
-        composeRule.waitForIdle()
+        passBootAndLogin()
         val context = ApplicationProvider.getApplicationContext<Context>()
 
         // 1. Open Settings (Personalization) -> tap Desktop widgets row
@@ -424,8 +447,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("desktop_widget_77").assertIsDisplayed()
         composeRule.onNodeWithText("Jam Analog").assertIsDisplayed()
 
-        // 3. Enter widget edit mode via the quick-edit trigger badge
-        composeRule.onNodeWithTag("widget_edit_trigger_77").performClick()
+        // 3. Verify corner trigger badge is removed and enter edit mode via long-press
+        composeRule.onNodeWithTag("widget_edit_trigger_77").assertDoesNotExist()
+        composeRule.onNodeWithTag("desktop_widget_77").performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("widget_size_label_77").assertIsDisplayed()
         composeRule.onNodeWithTag("widget_resize_br_77").assertIsDisplayed()
@@ -459,7 +483,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `system display subpage renders windows 11 controls, night light overlay, and related pages`() {
-        composeRule.waitForIdle()
+        passBootAndLogin()
 
         // Open Settings -> System -> Display
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
@@ -522,4 +546,206 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
     }
+
+    @Test
+    fun `desktop grid count, desktop size, and hiding settings icon work from dialog and context menu`() {
+        passBootAndLogin()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        try {
+            // 1. Long-press Personalize (Settings) desktop icon -> verify "Hide from Desktop" is available
+            composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Hide from Desktop").assertIsDisplayed()
+            composeRule.onNodeWithText("Hide from Desktop").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("desktop_shortcut_sys_personalize"))
+                    .fetchSemanticsNodes().isEmpty()
+            }
+
+            // 2. Open Desktop Layout Dialog via Start -> Settings -> Personalization
+            composeRule.onNodeWithTag("taskbar_start_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("start_settings_button").performClick()
+            composeRule.waitForIdle()
+            openSettingsCategory("settings_tab_PERSONALIZATION")
+            composeRule.onNodeWithTag("settings_row_pers_desktop_layout").performScrollTo().performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("win11_desktop_layout_dialog").assertIsDisplayed()
+
+            // 3. Apply 4x5 grid preset and step column count up to 5
+            composeRule.onNodeWithTag("desktop_grid_preset_4x5").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasText("4 kolom"))
+                    .fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodes(androidx.compose.ui.test.hasText("5 baris"))
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("desktop_grid_cols_value").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("desktop_grid_rows_value").performScrollTo().assertIsDisplayed()
+
+            composeRule.onNodeWithTag("desktop_grid_cols_plus").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasText("5 kolom"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("desktop_grid_cols_value").performScrollTo().assertIsDisplayed()
+
+            // 4. Switch icon size chip to Large
+            composeRule.onNodeWithTag("desktop_icon_size_chip_LARGE").performScrollTo().performClick()
+            composeRule.waitForIdle()
+
+            // 5. Reset defaults restores Personalize icon on desktop and resets grid to Auto
+            composeRule.onNodeWithTag("desktop_layout_reset_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("desktop_shortcut_sys_personalize"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("desktop_layout_done_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("win11_desktop_layout_dialog").assertDoesNotExist()
+            composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").assertIsDisplayed()
+        } finally {
+            runBlocking {
+                LauncherPreferencesRepository(context).resetDesktopLayoutDefaults()
+            }
+        }
+    }
+
+    @Test
+    fun `windows 11 boot loading screen transitions to login screen and signs in to desktop`() {
+        // Starts directly on the black Windows 11 boot loading overlay
+        composeRule.onNodeWithTag("win11_boot_screen").assertIsDisplayed()
+
+        // After ~2s, transitions to the pre-desktop Sign-In screen
+        ShadowLooper.idleMainLooper(2_200L, TimeUnit.MILLISECONDS)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("win11_login_screen"))
+                .fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("win11_boot_screen"))
+                    .fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("win11_login_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("win11_login_username", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("win11_sign_in_button").assertIsDisplayed()
+
+        // Tap Sign in -> enters desktop
+        composeRule.onNodeWithTag("win11_sign_in_button").performClick()
+        ShadowLooper.idleMainLooper(600L, TimeUnit.MILLISECONDS)
+        composeRule.waitUntil(timeoutMillis = 4_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("win11_login_screen"))
+                .fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("win11_taskbar"))
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("win11_taskbar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `multi page virtual desktops can be added, switched, populated separately, renamed, and removed`() {
+        passBootAndLogin()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = LauncherPreferencesRepository(context)
+
+        try {
+            // Initially 1 page: page indicator is hidden and default shortcuts sit on Desktop 1
+            composeRule.onNodeWithTag("desktop_page_indicator").assertDoesNotExist()
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").assertIsDisplayed()
+
+            // 1. Open Task View -> add "New desktop" (creates Desktop 2 and switches to it)
+            composeRule.onNodeWithTag("taskbar_task_view_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("task_view_desktops_strip").assertIsDisplayed()
+            composeRule.onNodeWithTag("task_view_new_desktop_button").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("desktop_page_indicator"))
+                    .fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodes(androidx.compose.ui.test.hasText("Desktop 2"))
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("desktop_page_dot_0").assertIsDisplayed()
+            composeRule.onNodeWithTag("desktop_page_dot_1").assertIsDisplayed()
+
+            // Desktop 2 starts clean without Desktop 1's shortcuts visible
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").assertIsNotDisplayed()
+            composeRule.onNode(
+                androidx.compose.ui.test.hasTestTag("desktop_shortcut_sys_this_pc") and
+                    androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_page_1"))
+            ).assertDoesNotExist()
+
+            // 2. Tap page dot 0 to switch back to Desktop 1
+            composeRule.onNodeWithTag("desktop_page_dot_0").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasText("Desktop 1"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").assertIsDisplayed()
+
+            // 3. Long-press "This PC" shortcut -> move it to Desktop 2
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Pindah ke Desktop 2").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(
+                    androidx.compose.ui.test.hasTestTag("desktop_shortcut_sys_this_pc") and
+                        androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_page_0"))
+                ).fetchSemanticsNodes().isEmpty()
+            }
+
+            // Switch to Desktop 2 via dot and verify "This PC" is now on Desktop 2
+            composeRule.onNodeWithTag("desktop_page_dot_1").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(
+                    androidx.compose.ui.test.hasTestTag("desktop_shortcut_sys_this_pc") and
+                        androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_page_1"))
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNode(
+                androidx.compose.ui.test.hasTestTag("desktop_shortcut_sys_this_pc") and
+                    androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_page_1"))
+            ).assertIsDisplayed()
+
+            // 4. Open Desktop Layout dialog via desktop long-press on Desktop 2 -> rename Desktop 2, then delete it
+            composeRule.onNode(
+                androidx.compose.ui.test.hasTestTag("desktop_canvas") and
+                    androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_page_1"))
+            ).performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Grid, ukuran & halaman desktop...").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("win11_desktop_layout_dialog").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("desktop_layout_rename_page_1").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("desktop_layout_rename_input_1").performClick()
+            composeRule.onNodeWithTag("desktop_layout_rename_input_1").performTextReplacement("Desktop 2 Kerja")
+            composeRule.onNodeWithTag("desktop_layout_rename_save_1").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasText("Desktop 2 Kerja (Aktif)"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Remove the second page -> shortcuts migrate safely back to Desktop 1
+            composeRule.onNodeWithTag("desktop_layout_remove_page_1").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("desktop_layout_page_row_1"))
+                    .fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("desktop_layout_done_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("desktop_page_indicator").assertDoesNotExist()
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").assertIsDisplayed()
+        } finally {
+            runBlocking {
+                repo.resetDesktopPages()
+                repo.resetDesktopLayoutDefaults()
+            }
+        }
+    }
 }
+

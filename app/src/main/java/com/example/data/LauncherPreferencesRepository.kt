@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.DesktopIconSize
+import com.example.model.DesktopPage
 import com.example.model.DesktopWidget
 import com.example.model.DisplayOrientationMode
 import com.example.model.LauncherPreferences
@@ -74,6 +75,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         val NIGHT_LIGHT_ENABLED = booleanPreferencesKey("night_light_enabled")
         val NIGHT_LIGHT_WARMTH = floatPreferencesKey("night_light_warmth")
         val DISPLAY_ORIENTATION = stringPreferencesKey("display_orientation")
+        val DESKTOP_GRID_COLUMNS = intPreferencesKey("desktop_grid_columns")
+        val DESKTOP_GRID_ROWS = intPreferencesKey("desktop_grid_rows")
+        val DESKTOP_SCALE = floatPreferencesKey("desktop_scale")
+        val DESKTOP_PAGES = stringPreferencesKey("desktop_pages")
+        val ACTIVE_DESKTOP_PAGE = intPreferencesKey("active_desktop_page")
+        val DESKTOP_SHORTCUT_PAGES = stringPreferencesKey("desktop_shortcut_pages")
     }
 
     val preferencesFlow: Flow<LauncherPreferences> = context.launcherDataStore.data.map { prefs ->
@@ -135,7 +142,18 @@ class LauncherPreferencesRepository(private val context: Context) {
             nightLightWarmth = (prefs[Keys.NIGHT_LIGHT_WARMTH] ?: 0.35f).coerceIn(0.10f, 0.75f),
             displayOrientation = prefs[Keys.DISPLAY_ORIENTATION]?.let { name ->
                 DisplayOrientationMode.entries.firstOrNull { it.name == name }
-            } ?: DisplayOrientationMode.AUTO
+            } ?: DisplayOrientationMode.AUTO,
+            desktopGridColumns = (prefs[Keys.DESKTOP_GRID_COLUMNS] ?: 0).let {
+                if (it == 0) 0 else it.coerceIn(3, 8)
+            },
+            desktopGridRows = (prefs[Keys.DESKTOP_GRID_ROWS] ?: 0).let {
+                if (it == 0) 0 else it.coerceIn(3, 8)
+            },
+            desktopScale = (prefs[Keys.DESKTOP_SCALE] ?: 1.0f).coerceIn(0.75f, 1.40f),
+            desktopPages = decodePages(prefs[Keys.DESKTOP_PAGES]),
+            activeDesktopPage = (prefs[Keys.ACTIVE_DESKTOP_PAGE] ?: 0)
+                .coerceIn(0, (decodePages(prefs[Keys.DESKTOP_PAGES]).size - 1).coerceAtLeast(0)),
+            desktopShortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES])
         )
     }
 
@@ -159,6 +177,143 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     suspend fun setDesktopIconSize(size: DesktopIconSize) {
         context.launcherDataStore.edit { it[Keys.DESKTOP_ICON_SIZE] = size.name }
+    }
+
+    suspend fun setDesktopGridColumns(columns: Int) {
+        context.launcherDataStore.edit {
+            it[Keys.DESKTOP_GRID_COLUMNS] = if (columns <= 0) 0 else columns.coerceIn(3, 8)
+        }
+    }
+
+    suspend fun setDesktopGridRows(rows: Int) {
+        context.launcherDataStore.edit {
+            it[Keys.DESKTOP_GRID_ROWS] = if (rows <= 0) 0 else rows.coerceIn(3, 8)
+        }
+    }
+
+    suspend fun setDesktopScale(scale: Float) {
+        context.launcherDataStore.edit {
+            it[Keys.DESKTOP_SCALE] = scale.coerceIn(0.75f, 1.40f)
+        }
+    }
+
+    suspend fun resetDesktopLayoutDefaults() {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.DESKTOP_ICON_SIZE] = DesktopIconSize.MEDIUM.name
+            prefs[Keys.DESKTOP_GRID_COLUMNS] = 0
+            prefs[Keys.DESKTOP_GRID_ROWS] = 0
+            prefs[Keys.DESKTOP_SCALE] = 1.0f
+            prefs[Keys.HIDDEN_DEFAULT_SHORTCUTS] = emptySet()
+        }
+    }
+
+    suspend fun resetDesktopPages() {
+        context.launcherDataStore.edit { prefs ->
+            prefs.remove(Keys.DESKTOP_PAGES)
+            prefs[Keys.ACTIVE_DESKTOP_PAGE] = 0
+            prefs.remove(Keys.DESKTOP_SHORTCUT_PAGES)
+        }
+    }
+
+    suspend fun setActiveDesktopPage(index: Int) {
+        context.launcherDataStore.edit { prefs ->
+            val pages = decodePages(prefs[Keys.DESKTOP_PAGES])
+            prefs[Keys.ACTIVE_DESKTOP_PAGE] = index.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+        }
+    }
+
+    suspend fun addDesktopPage(title: String? = null): Int {
+        var createdIndex = 0
+        context.launcherDataStore.edit { prefs ->
+            val current = decodePages(prefs[Keys.DESKTOP_PAGES]).toMutableList()
+            if (current.size >= 8) {
+                createdIndex = current.lastIndex
+                prefs[Keys.ACTIVE_DESKTOP_PAGE] = createdIndex
+                return@edit
+            }
+            val nextNumber = current.size + 1
+            val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "Desktop $nextNumber"
+            val newId = "desktop_${System.currentTimeMillis()}_$nextNumber"
+            current.add(DesktopPage(id = newId, title = cleanTitle))
+            createdIndex = current.lastIndex
+            prefs[Keys.DESKTOP_PAGES] = encodePages(current)
+            prefs[Keys.ACTIVE_DESKTOP_PAGE] = createdIndex
+        }
+        return createdIndex
+    }
+
+    suspend fun renameDesktopPage(index: Int, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        context.launcherDataStore.edit { prefs ->
+            val current = decodePages(prefs[Keys.DESKTOP_PAGES]).toMutableList()
+            if (index !in current.indices) return@edit
+            current[index] = current[index].copy(title = trimmed)
+            prefs[Keys.DESKTOP_PAGES] = encodePages(current)
+        }
+    }
+
+    suspend fun removeDesktopPage(index: Int) {
+        context.launcherDataStore.edit { prefs ->
+            val current = decodePages(prefs[Keys.DESKTOP_PAGES]).toMutableList()
+            if (current.size <= 1 || index !in current.indices) return@edit
+            current.removeAt(index)
+            prefs[Keys.DESKTOP_PAGES] = encodePages(current)
+
+            // Migrate shortcuts from removed page to Desktop 1 (index 0) and shift later pages down
+            val shortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES])
+                .mapValues { (_, page) ->
+                    when {
+                        page == index -> 0
+                        page > index -> (page - 1).coerceAtLeast(0)
+                        else -> page
+                    }
+                }
+            prefs[Keys.DESKTOP_SHORTCUT_PAGES] = encodeShortcutPages(shortcutPages)
+
+            // Migrate widgets from removed page to Desktop 1 (index 0) and shift later pages down
+            val updatedWidgets = decodeWidgets(prefs[Keys.DESKTOP_WIDGETS]).map { widget ->
+                when {
+                    widget.pageIndex == index -> widget.copy(pageIndex = 0)
+                    widget.pageIndex > index -> widget.copy(pageIndex = (widget.pageIndex - 1).coerceAtLeast(0))
+                    else -> widget
+                }
+            }
+            prefs[Keys.DESKTOP_WIDGETS] = encodeWidgets(updatedWidgets)
+
+            val prevActive = prefs[Keys.ACTIVE_DESKTOP_PAGE] ?: 0
+            val nextActive = when {
+                prevActive == index -> (index - 1).coerceAtLeast(0)
+                prevActive > index -> (prevActive - 1).coerceAtLeast(0)
+                else -> prevActive
+            }.coerceIn(0, (current.size - 1).coerceAtLeast(0))
+            prefs[Keys.ACTIVE_DESKTOP_PAGE] = nextActive
+        }
+    }
+
+    suspend fun moveShortcutToPage(shortcutId: String, targetPageIndex: Int) {
+        context.launcherDataStore.edit { prefs ->
+            val pages = decodePages(prefs[Keys.DESKTOP_PAGES])
+            val clamped = targetPageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+            val map = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES]).toMutableMap()
+            if (clamped == 0) {
+                map.remove(shortcutId)
+            } else {
+                map[shortcutId] = clamped
+            }
+            prefs[Keys.DESKTOP_SHORTCUT_PAGES] = encodeShortcutPages(map)
+        }
+    }
+
+    suspend fun moveWidgetToPage(appWidgetId: Int, targetPageIndex: Int) {
+        context.launcherDataStore.edit { prefs ->
+            val pages = decodePages(prefs[Keys.DESKTOP_PAGES])
+            val clamped = targetPageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+            val updated = decodeWidgets(prefs[Keys.DESKTOP_WIDGETS]).map { widget ->
+                if (widget.appWidgetId == appWidgetId) widget.copy(pageIndex = clamped) else widget
+            }
+            prefs[Keys.DESKTOP_WIDGETS] = encodeWidgets(updated)
+        }
     }
 
     suspend fun setTaskbarAlignment(alignment: TaskbarAlignment) {
@@ -364,15 +519,26 @@ class LauncherPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun toggleDesktopApp(packageName: String) {
+    suspend fun toggleDesktopApp(packageName: String, targetPageIndex: Int = 0) {
         context.launcherDataStore.edit { prefs ->
             val current = decodeList(prefs[Keys.DESKTOP_APP_PACKAGES]).toMutableList()
+            val shortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES]).toMutableMap()
+            val shortcutId = "app_$packageName"
             if (current.contains(packageName)) {
                 current.remove(packageName)
+                shortcutPages.remove(shortcutId)
             } else {
                 current.add(packageName)
+                val pages = decodePages(prefs[Keys.DESKTOP_PAGES])
+                val clamped = targetPageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                if (clamped > 0) {
+                    shortcutPages[shortcutId] = clamped
+                } else {
+                    shortcutPages.remove(shortcutId)
+                }
             }
             prefs[Keys.DESKTOP_APP_PACKAGES] = encodeList(current)
+            prefs[Keys.DESKTOP_SHORTCUT_PAGES] = encodeShortcutPages(shortcutPages)
         }
     }
 
@@ -380,6 +546,14 @@ class LauncherPreferencesRepository(private val context: Context) {
         context.launcherDataStore.edit { prefs ->
             val current = (prefs[Keys.HIDDEN_DEFAULT_SHORTCUTS] ?: emptySet()).toMutableSet()
             current.add(shortcutId)
+            prefs[Keys.HIDDEN_DEFAULT_SHORTCUTS] = current
+        }
+    }
+
+    suspend fun setDefaultShortcutVisible(shortcutId: String, visible: Boolean) {
+        context.launcherDataStore.edit { prefs ->
+            val current = (prefs[Keys.HIDDEN_DEFAULT_SHORTCUTS] ?: emptySet()).toMutableSet()
+            if (visible) current.remove(shortcutId) else current.add(shortcutId)
             prefs[Keys.HIDDEN_DEFAULT_SHORTCUTS] = current
         }
     }
@@ -474,7 +648,8 @@ class LauncherPreferencesRepository(private val context: Context) {
                             widthDp = obj.optDouble("w", 240.0).toFloat(),
                             heightDp = obj.optDouble("h", 150.0).toFloat(),
                             minWidthDp = obj.optInt("minW", 96),
-                            minHeightDp = obj.optInt("minH", 72)
+                            minHeightDp = obj.optInt("minH", 72),
+                            pageIndex = obj.optInt("page", 0).coerceAtLeast(0)
                         )
                     )
                 }
@@ -496,9 +671,64 @@ class LauncherPreferencesRepository(private val context: Context) {
                 put("h", w.heightDp.toDouble())
                 put("minW", w.minWidthDp)
                 put("minH", w.minHeightDp)
+                put("page", w.pageIndex)
             }
             arr.put(obj)
         }
         return arr.toString()
+    }
+
+    private fun decodePages(raw: String?): List<DesktopPage> {
+        val defaultPages = listOf(DesktopPage(id = "desktop_1", title = "Desktop 1"))
+        if (raw.isNullOrBlank()) return defaultPages
+        return runCatching {
+            val arr = JSONArray(raw)
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").ifBlank { "desktop_${i + 1}" }
+                    val title = obj.optString("title", "").ifBlank { "Desktop ${i + 1}" }
+                    add(DesktopPage(id = id, title = title))
+                }
+            }
+            parsed.ifEmpty { defaultPages }
+        }.getOrDefault(defaultPages)
+    }
+
+    private fun encodePages(pages: List<DesktopPage>): String {
+        val arr = JSONArray()
+        pages.forEach { page ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", page.id)
+                    put("title", page.title)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeShortcutPages(raw: String?): Map<String, Int> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val page = obj.optInt(key, 0)
+                    if (page > 0) put(key, page)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeShortcutPages(map: Map<String, Int>): String {
+        if (map.isEmpty()) return ""
+        val obj = JSONObject()
+        map.forEach { (id, page) ->
+            if (page > 0) obj.put(id, page)
+        }
+        return obj.toString()
     }
 }

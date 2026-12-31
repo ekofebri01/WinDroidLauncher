@@ -24,16 +24,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Close
@@ -84,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.model.ContextMenuRequest
 import com.example.model.DesktopIconSize
+import com.example.model.DesktopPage
 import com.example.model.DesktopShortcut
 import com.example.model.DesktopWindowState
 import com.example.model.GitHubUpdateState
@@ -1108,6 +1113,13 @@ fun Win11WidgetsFlyout(
 fun Win11TaskViewFlyout(
     openWindows: List<DesktopWindowState>,
     recentApps: List<InstalledApp>,
+    desktopPages: List<DesktopPage> = listOf(DesktopPage("desktop_1", "Desktop 1")),
+    activeDesktopPage: Int = 0,
+    shortcutCountsByPage: List<Int> = emptyList(),
+    widgetCountsByPage: List<Int> = emptyList(),
+    onSelectDesktopPage: (Int) -> Unit = {},
+    onAddDesktopPage: () -> Unit = {},
+    onRemoveDesktopPage: (Int) -> Unit = {},
     onFocusWindow: (DesktopWindowType) -> Unit,
     onCloseWindow: (DesktopWindowType) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
@@ -1118,9 +1130,9 @@ fun Win11TaskViewFlyout(
 
     Surface(
         modifier = modifier
-            .widthIn(max = 540.dp)
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
-            .heightIn(max = 460.dp)
+            .heightIn(max = 520.dp)
             .shadow(22.dp, shape)
             .border(1.dp, winColors.border, shape)
             .testTag("win11_task_view"),
@@ -1133,6 +1145,109 @@ fun Win11TaskViewFlyout(
                 style = MaterialTheme.typography.titleMedium,
                 color = winColors.textPrimary
             )
+
+            // Windows 11 Virtual Desktops Strip
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Desktops (${desktopPages.size})",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = winColors.textSecondary
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("task_view_desktops_strip")
+                ) {
+                    itemsIndexed(desktopPages, key = { _, page -> page.id }) { index, page ->
+                        val isActive = index == activeDesktopPage
+                        val iconCount = shortcutCountsByPage.getOrElse(index) { 0 }
+                        val widgetCount = widgetCountsByPage.getOrElse(index) { 0 }
+                        val cardShape = RoundedCornerShape(10.dp)
+                        Row(
+                            modifier = Modifier
+                                .widthIn(min = 132.dp, max = 186.dp)
+                                .heightIn(min = 60.dp)
+                                .clip(cardShape)
+                                .background(
+                                    if (isActive) winColors.accent.copy(alpha = 0.16f) else winColors.cardSurface
+                                )
+                                .border(
+                                    width = if (isActive) 1.5.dp else 1.dp,
+                                    color = if (isActive) winColors.accent else winColors.subtleBorder,
+                                    shape = cardShape
+                                )
+                                .clickable { onSelectDesktopPage(index) }
+                                .padding(start = 10.dp, end = if (desktopPages.size > 1) 2.dp else 10.dp, top = 6.dp, bottom = 6.dp)
+                                .testTag("task_view_desktop_card_$index"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = page.title,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isActive) winColors.accent else winColors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$iconCount ikon • $widgetCount widget",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = winColors.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            if (desktopPages.size > 1) {
+                                IconButton(
+                                    onClick = { onRemoveDesktopPage(index) },
+                                    modifier = Modifier.testTag("task_view_remove_desktop_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus ${page.title}",
+                                        tint = winColors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (desktopPages.size < 8) {
+                        item(key = "add_new_desktop") {
+                            val addShape = RoundedCornerShape(10.dp)
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 60.dp)
+                                    .clip(addShape)
+                                    .background(winColors.cardSurface.copy(alpha = 0.7f))
+                                    .border(1.dp, winColors.subtleBorder, addShape)
+                                    .clickable(onClick = onAddDesktopPage)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .testTag("task_view_new_desktop_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "New desktop",
+                                    tint = winColors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "New desktop",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = winColors.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = winColors.subtleBorder)
 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (openWindows.isEmpty()) {
@@ -1366,7 +1481,12 @@ fun Win11ContextMenuDialog(
     onSwitchToSystemHome: () -> Unit = {},
     hasDesktopWidgets: Boolean = false,
     onAddWidget: () -> Unit = {},
-    onEditWidgets: () -> Unit = {}
+    onEditWidgets: () -> Unit = {},
+    onOpenDesktopLayout: () -> Unit = {},
+    desktopPages: List<DesktopPage> = emptyList(),
+    activeDesktopPage: Int = 0,
+    onAddDesktopPage: () -> Unit = {},
+    onMoveShortcutToPage: (shortcutId: String, targetPageIndex: Int) -> Unit = { _, _ -> }
 ) {
     val winColors = LocalWin11Colors.current
     val shape = RoundedCornerShape(12.dp)
@@ -1380,7 +1500,11 @@ fun Win11ContextMenuDialog(
             shape = shape,
             color = winColors.micaSurface
         ) {
-            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp)
+            ) {
                 if (request.isDesktopBackground) {
                     Text(
                         text = "Desktop options",
@@ -1407,6 +1531,22 @@ fun Win11ContextMenuDialog(
                         )
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
+                    ContextMenuRow(
+                        icon = Icons.Rounded.Add,
+                        label = "Tambah halaman desktop",
+                        onClick = {
+                            onDismiss()
+                            onAddDesktopPage()
+                        }
+                    )
+                    ContextMenuRow(
+                        icon = Icons.Rounded.Tune,
+                        label = "Grid, ukuran & halaman desktop...",
+                        onClick = {
+                            onDismiss()
+                            onOpenDesktopLayout()
+                        }
+                    )
                     DesktopIconSize.entries.forEach { size ->
                         val selected = preferences.desktopIconSize == size
                         ContextMenuRow(
@@ -1516,12 +1656,26 @@ fun Win11ContextMenuDialog(
                             label = "App info & Uninstall",
                             onClick = { onOpenAppInfo(app) }
                         )
-                    } else if (shortcut != null && shortcut.kind != ShortcutKind.SETTINGS) {
+                    } else if (shortcut != null) {
                         ContextMenuRow(
                             icon = Icons.Rounded.Close,
                             label = "Hide from Desktop",
                             onClick = { onRemoveShortcut(shortcut) }
                         )
+                    }
+
+                    if (shortcut != null && desktopPages.size > 1) {
+                        val currentPage = preferences.desktopShortcutPages[shortcut.id] ?: activeDesktopPage
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
+                        desktopPages.forEachIndexed { pageIdx, page ->
+                            if (pageIdx != currentPage) {
+                                ContextMenuRow(
+                                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                                    label = "Pindah ke ${page.title}",
+                                    onClick = { onMoveShortcutToPage(shortcut.id, pageIdx) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1539,6 +1693,7 @@ private fun ContextMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

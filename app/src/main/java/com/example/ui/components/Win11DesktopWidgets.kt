@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
@@ -33,9 +35,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +71,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.DesktopWidgetManager
 import com.example.data.Win11AppWidgetHostView
 import com.example.model.AppWidgetItem
+import com.example.model.DesktopPage
 import com.example.model.DesktopWidget
 import com.example.ui.theme.LocalWin11Colors
 import kotlin.math.roundToInt
@@ -77,10 +81,12 @@ fun Win11DesktopWidgetsLayer(
     widgets: List<DesktopWidget>,
     widgetManager: DesktopWidgetManager,
     editingWidgetId: Int?,
+    desktopPages: List<DesktopPage> = emptyList(),
     onStartEditing: (Int) -> Unit,
     onStopEditing: () -> Unit,
     onUpdateBounds: (appWidgetId: Int, xDp: Float, yDp: Float, widthDp: Float, heightDp: Float) -> Unit,
     onReconfigureWidget: (DesktopWidget) -> Unit,
+    onMoveWidgetToPage: (appWidgetId: Int, targetPageIndex: Int) -> Unit = { _, _ -> },
     onRemoveWidget: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -99,6 +105,7 @@ fun Win11DesktopWidgetsLayer(
                 DesktopWidgetFrame(
                     widget = widget,
                     widgetManager = widgetManager,
+                    desktopPages = desktopPages,
                     maxCanvasWidthDp = maxCanvasW,
                     maxCanvasHeightDp = maxCanvasH,
                     isEditing = editingWidgetId == widget.appWidgetId,
@@ -108,6 +115,7 @@ fun Win11DesktopWidgetsLayer(
                         onUpdateBounds(widget.appWidgetId, x, y, w, h)
                     },
                     onReconfigure = { onReconfigureWidget(widget) },
+                    onMoveToPage = { targetIdx -> onMoveWidgetToPage(widget.appWidgetId, targetIdx) },
                     onRemove = { onRemoveWidget(widget.appWidgetId) }
                 )
             }
@@ -119,6 +127,7 @@ fun Win11DesktopWidgetsLayer(
 private fun DesktopWidgetFrame(
     widget: DesktopWidget,
     widgetManager: DesktopWidgetManager,
+    desktopPages: List<DesktopPage>,
     maxCanvasWidthDp: Float,
     maxCanvasHeightDp: Float,
     isEditing: Boolean,
@@ -126,6 +135,7 @@ private fun DesktopWidgetFrame(
     onExitEditMode: () -> Unit,
     onCommitBounds: (Float, Float, Float, Float) -> Unit,
     onReconfigure: () -> Unit,
+    onMoveToPage: (Int) -> Unit,
     onRemove: () -> Unit
 ) {
     val winColors = LocalWin11Colors.current
@@ -176,16 +186,23 @@ private fun DesktopWidgetFrame(
             .size(width = clampedW.dp, height = clampedH.dp)
             .testTag("desktop_widget_${widget.appWidgetId}")
     ) {
-        // Main Widget Surface
+        // Main Widget Surface (frameless when idle; border & tint shown only while editing)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(frameShape)
-                .background(winColors.cardSurface.copy(alpha = if (isEditing) 0.42f else 0.14f))
-                .border(
-                    width = if (isEditing) 2.dp else 1.dp,
-                    color = if (isEditing) winColors.accent else winColors.subtleBorder.copy(alpha = 0.55f),
-                    shape = frameShape
+                .then(
+                    if (isEditing) {
+                        Modifier
+                            .background(winColors.cardSurface.copy(alpha = 0.42f))
+                            .border(
+                                width = 2.dp,
+                                color = winColors.accent,
+                                shape = frameShape
+                            )
+                    } else {
+                        Modifier
+                    }
                 )
         ) {
             if (providerInfo != null) {
@@ -214,6 +231,9 @@ private fun DesktopWidgetFrame(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pointerInput(widget.appWidgetId) {
+                            detectTapGestures(onLongPress = { onEnterEditMode() })
+                        }
                         .padding(12.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -286,6 +306,49 @@ private fun DesktopWidgetFrame(
                         color = winColors.textPrimary,
                         modifier = Modifier.testTag("widget_size_label_${widget.appWidgetId}")
                     )
+                    if (desktopPages.size > 1) {
+                        var showMoveMenu by remember { mutableStateOf(false) }
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(winColors.cardSurface)
+                                    .clickable { showMoveMenu = true }
+                                    .testTag("widget_move_page_${widget.appWidgetId}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
+                                    contentDescription = "Pindah widget ke halaman lain",
+                                    tint = winColors.textPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMoveMenu,
+                                onDismissRequest = { showMoveMenu = false },
+                                containerColor = winColors.micaSurface
+                            ) {
+                                desktopPages.forEachIndexed { pageIdx, page ->
+                                    if (pageIdx != widget.pageIndex) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Pindah ke ${page.title}",
+                                                    color = winColors.textPrimary
+                                                )
+                                            },
+                                            onClick = {
+                                                showMoveMenu = false
+                                                onMoveToPage(pageIdx)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (canReconfigure) {
                         Box(
                             modifier = Modifier
@@ -335,27 +398,6 @@ private fun DesktopWidgetFrame(
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                }
-            } else {
-                // Subtle single-tap Resize/Edit Trigger Badge on top-right
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(winColors.micaSurface.copy(alpha = 0.72f))
-                        .border(1.dp, winColors.subtleBorder, CircleShape)
-                        .clickable(onClick = onEnterEditMode)
-                        .testTag("widget_edit_trigger_${widget.appWidgetId}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Atur & Ubah Ukuran Widget",
-                        tint = winColors.textPrimary,
-                        modifier = Modifier.size(14.dp)
-                    )
                 }
             }
         }

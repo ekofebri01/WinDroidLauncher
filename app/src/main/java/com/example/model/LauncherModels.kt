@@ -48,6 +48,12 @@ data class DesktopShortcut(
 )
 
 @Immutable
+data class DesktopPage(
+    val id: String,
+    val title: String
+)
+
+@Immutable
 data class DesktopWidget(
     val appWidgetId: Int,
     val providerPackage: String,
@@ -58,7 +64,8 @@ data class DesktopWidget(
     val widthDp: Float = 240f,
     val heightDp: Float = 150f,
     val minWidthDp: Int = 96,
-    val minHeightDp: Int = 72
+    val minHeightDp: Int = 72,
+    val pageIndex: Int = 0
 )
 
 @Immutable
@@ -120,6 +127,13 @@ enum class ActivePanel {
     CALENDAR_NOTIFICATIONS,
     TASK_VIEW,
     HIDDEN_TRAY
+}
+
+enum class StartupStage {
+    BOOTING,
+    LOGIN,
+    SIGNING_IN,
+    READY
 }
 
 enum class DesktopWindowType(val defaultTitle: String) {
@@ -312,7 +326,13 @@ data class LauncherPreferences(
     val desktopWidgets: List<DesktopWidget> = emptyList(),
     val nightLightEnabled: Boolean = false,
     val nightLightWarmth: Float = 0.35f,
-    val displayOrientation: DisplayOrientationMode = DisplayOrientationMode.AUTO
+    val displayOrientation: DisplayOrientationMode = DisplayOrientationMode.AUTO,
+    val desktopGridColumns: Int = 0,
+    val desktopGridRows: Int = 0,
+    val desktopScale: Float = 1.0f,
+    val desktopPages: List<DesktopPage> = listOf(DesktopPage(id = "desktop_1", title = "Desktop 1")),
+    val activeDesktopPage: Int = 0,
+    val desktopShortcutPages: Map<String, Int> = emptyMap()
 )
 
 @Immutable

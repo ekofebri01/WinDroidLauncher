@@ -247,6 +247,7 @@ fun Win11SettingsWindow(
     onPickCustomWallpaper: () -> Unit,
     onOpenTaskbarSettings: () -> Unit,
     onOpenWidgetPicker: () -> Unit,
+    onOpenDesktopLayout: () -> Unit,
     onRestoreDefaults: () -> Unit,
     onOpenAppManager: () -> Unit,
     onRequestSafeHomeSwitch: () -> Unit,
@@ -669,6 +670,27 @@ fun Win11SettingsWindow(
                     icon = Icons.Rounded.Widgets,
                     keywords = "widgets desktop android appwidget",
                     onClick = onOpenWidgetPicker
+                )
+            )
+            add(
+                Win11SettingsEntry(
+                    id = "pers_desktop_layout",
+                    section = Win11SettingsSection.PERSONALIZATION,
+                    title = "Desktop grid, size & icons",
+                    subtitle = buildString {
+                        val gridLabel = if (preferences.desktopGridColumns == 0 && preferences.desktopGridRows == 0) {
+                            "Auto"
+                        } else {
+                            val c = if (preferences.desktopGridColumns == 0) "Auto" else "${preferences.desktopGridColumns}"
+                            val r = if (preferences.desktopGridRows == 0) "Auto" else "${preferences.desktopGridRows}"
+                            "$c × $r"
+                        }
+                        append("Grid: $gridLabel • Scale: ${(preferences.desktopScale * 100).toInt()}%")
+                    },
+                    icon = Icons.Rounded.Tune,
+                    keywords = "desktop grid columns rows size scale hide settings personalize icon",
+                    badge = "Layout",
+                    onClick = onOpenDesktopLayout
                 )
             )
             add(

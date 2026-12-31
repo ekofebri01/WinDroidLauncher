@@ -15,6 +15,7 @@ import com.example.model.AppWidgetItem
 import com.example.model.BluetoothScanState
 import com.example.model.ContextMenuRequest
 import com.example.model.DesktopIconSize
+import com.example.model.DesktopPage
 import com.example.model.DesktopShortcut
 import com.example.model.DesktopWidget
 import com.example.model.DesktopWindowState
@@ -29,6 +30,7 @@ import com.example.model.RingerModeOption
 import com.example.model.WorkProfileStatus
 import com.example.model.LauncherPreferences
 import com.example.model.ShortcutKind
+import com.example.model.StartupStage
 import com.example.model.SystemTelemetry
 import com.example.model.TaskbarAlignment
 import com.example.model.TaskbarIconSize
@@ -58,6 +60,7 @@ data class LauncherUiState(
     val workProfileStatus: WorkProfileStatus = WorkProfileStatus(),
     val isLoadingApps: Boolean = true,
     val desktopShortcuts: List<DesktopShortcut> = emptyList(),
+    val desktopShortcutsByPage: List<List<DesktopShortcut>> = emptyList(),
     val pinnedStartApps: List<InstalledApp> = emptyList(),
     val pinnedTaskbarApps: List<InstalledApp> = emptyList(),
     val recentApps: List<InstalledApp> = emptyList(),
@@ -71,6 +74,7 @@ data class LauncherUiState(
     val showAllAppsInStart: Boolean = false,
     val showPowerMenu: Boolean = false,
     val isLocked: Boolean = false,
+    val startupStage: StartupStage = StartupStage.BOOTING,
     val contextMenu: ContextMenuRequest? = null,
     val showSafeHomeDialog: Boolean = false,
     val homeLauncherStatus: HomeLauncherStatus = HomeLauncherStatus(),
@@ -80,6 +84,7 @@ data class LauncherUiState(
     val availableWidgets: List<AppWidgetItem> = emptyList(),
     val isLoadingWidgets: Boolean = false,
     val editingWidgetId: Int? = null,
+    val showDesktopLayoutDialog: Boolean = false,
     val activeSettingsSection: Win11SettingsSection = Win11SettingsSection.SYSTEM,
     val activeSettingsSubPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE,
     val settingsBackStack: List<Win11SettingsSection> = emptyList()
@@ -145,11 +150,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val showAllAppsInStart: Boolean = false,
         val showPowerMenu: Boolean = false,
         val isLocked: Boolean = false,
+        val startupStage: StartupStage = StartupStage.BOOTING,
         val contextMenu: ContextMenuRequest? = null,
         val showSafeHomeDialog: Boolean = false,
         val toastMessage: String? = null,
         val showWidgetPickerDialog: Boolean = false,
         val editingWidgetId: Int? = null,
+        val showDesktopLayoutDialog: Boolean = false,
         val activeSettingsSection: Win11SettingsSection = Win11SettingsSection.SYSTEM,
         val activeSettingsSubPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE,
         val settingsBackStack: List<Win11SettingsSection> = emptyList()
@@ -205,6 +212,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             .ifEmpty { apps.filterNot { it.isWorkProfile }.take(4) }
 
         val desktopShortcuts = buildDesktopShortcuts(prefs, appByKey)
+        val pageCount = prefs.desktopPages.size.coerceAtLeast(1)
+        val desktopShortcutsByPage = (0 until pageCount).map { pageIdx ->
+            desktopShortcuts.filter { shortcut ->
+                val assigned = prefs.desktopShortcutPages[shortcut.id] ?: 0
+                assigned.coerceIn(0, pageCount - 1) == pageIdx
+            }
+        }
 
         LauncherUiState(
             preferences = prefs,
@@ -212,6 +226,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             workProfileStatus = workStatus,
             isLoadingApps = isLoading,
             desktopShortcuts = desktopShortcuts,
+            desktopShortcutsByPage = desktopShortcutsByPage,
             pinnedStartApps = pinnedStartApps,
             pinnedTaskbarApps = pinnedTaskbarApps,
             recentApps = recentApps,
@@ -225,6 +240,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             showAllAppsInStart = interaction.showAllAppsInStart,
             showPowerMenu = interaction.showPowerMenu,
             isLocked = interaction.isLocked,
+            startupStage = interaction.startupStage,
             contextMenu = interaction.contextMenu,
             showSafeHomeDialog = interaction.showSafeHomeDialog,
             homeLauncherStatus = homeStatus,
@@ -234,6 +250,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             availableWidgets = widgets,
             isLoadingWidgets = isLoadingWidgets,
             editingWidgetId = interaction.editingWidgetId,
+            showDesktopLayoutDialog = interaction.showDesktopLayoutDialog,
             activeSettingsSection = interaction.activeSettingsSection,
             activeSettingsSubPage = interaction.activeSettingsSubPage,
             settingsBackStack = interaction.settingsBackStack
@@ -241,6 +258,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LauncherUiState())
 
     init {
+        viewModelScope.launch {
+            delay(2_000L)
+            uiInteractionFlow.update { current ->
+                if (current.startupStage == StartupStage.BOOTING) {
+                    current.copy(startupStage = StartupStage.LOGIN)
+                } else {
+                    current
+                }
+            }
+        }
         refreshInstalledApps()
         refreshHomeLauncherStatus()
         apkInstaller.registerListeners(
@@ -717,6 +744,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         uiInteractionFlow.update {
             it.copy(
                 isLocked = true,
+                startupStage = StartupStage.LOGIN,
                 activePanel = ActivePanel.NONE,
                 showPowerMenu = false,
                 contextMenu = null
@@ -724,8 +752,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun signInFromLogin() {
+        if (uiInteractionFlow.value.startupStage == StartupStage.SIGNING_IN) return
+        uiInteractionFlow.update {
+            it.copy(
+                startupStage = StartupStage.SIGNING_IN,
+                activePanel = ActivePanel.NONE,
+                showPowerMenu = false,
+                contextMenu = null
+            )
+        }
+        viewModelScope.launch {
+            delay(450L)
+            uiInteractionFlow.update {
+                it.copy(
+                    isLocked = false,
+                    startupStage = StartupStage.READY
+                )
+            }
+        }
+    }
+
     fun unlockScreen() {
-        uiInteractionFlow.update { it.copy(isLocked = false) }
+        uiInteractionFlow.update {
+            it.copy(
+                isLocked = false,
+                startupStage = StartupStage.READY
+            )
+        }
     }
 
     fun showDesktopBackgroundMenu() {
@@ -773,8 +827,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleDesktopApp(packageName: String) {
+        val activePage = uiState.value.preferences.activeDesktopPage
         viewModelScope.launch {
-            prefsRepo.toggleDesktopApp(packageName)
+            prefsRepo.toggleDesktopApp(packageName, targetPageIndex = activePage)
         }
         dismissContextMenu()
     }
@@ -806,6 +861,120 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setDesktopIconSize(size: DesktopIconSize) {
         viewModelScope.launch { prefsRepo.setDesktopIconSize(size) }
         dismissContextMenu()
+    }
+
+    fun setDesktopGridColumns(columns: Int) {
+        viewModelScope.launch { prefsRepo.setDesktopGridColumns(columns) }
+    }
+
+    fun setDesktopGridRows(rows: Int) {
+        viewModelScope.launch { prefsRepo.setDesktopGridRows(rows) }
+    }
+
+    fun setDesktopScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setDesktopScale(scale) }
+    }
+
+    fun setDefaultShortcutVisible(shortcutId: String, visible: Boolean) {
+        viewModelScope.launch { prefsRepo.setDefaultShortcutVisible(shortcutId, visible) }
+    }
+
+    fun resetDesktopLayoutDefaults() {
+        viewModelScope.launch { prefsRepo.resetDesktopLayoutDefaults() }
+        showToast("Tata letak & ukuran desktop dikembalikan ke default")
+    }
+
+    fun selectDesktopPage(index: Int, closePanels: Boolean = false) {
+        viewModelScope.launch {
+            prefsRepo.setActiveDesktopPage(index)
+        }
+        uiInteractionFlow.update { current ->
+            current.copy(
+                selectedShortcutId = null,
+                editingWidgetId = null,
+                contextMenu = null,
+                activePanel = if (closePanels) ActivePanel.NONE else current.activePanel
+            )
+        }
+    }
+
+    fun addDesktopPage(title: String? = null, closePanels: Boolean = false) {
+        viewModelScope.launch {
+            val currentCount = uiState.value.preferences.desktopPages.size
+            if (currentCount >= 8) {
+                showToast("Maksimal 8 halaman desktop")
+                return@launch
+            }
+            val createdIdx = prefsRepo.addDesktopPage(title)
+            showToast("Halaman Desktop ${createdIdx + 1} ditambahkan")
+        }
+        uiInteractionFlow.update { current ->
+            current.copy(
+                selectedShortcutId = null,
+                editingWidgetId = null,
+                contextMenu = null,
+                activePanel = if (closePanels) ActivePanel.NONE else current.activePanel
+            )
+        }
+    }
+
+    fun renameDesktopPage(index: Int, newTitle: String) {
+        viewModelScope.launch {
+            prefsRepo.renameDesktopPage(index, newTitle)
+        }
+    }
+
+    fun removeDesktopPage(index: Int) {
+        val currentPages = uiState.value.preferences.desktopPages
+        if (currentPages.size <= 1) {
+            showToast("Minimal harus ada 1 halaman desktop")
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.removeDesktopPage(index)
+            showToast("Halaman dihapus (ikon & widget dipindah ke Desktop 1)")
+        }
+        uiInteractionFlow.update { current ->
+            current.copy(
+                selectedShortcutId = null,
+                editingWidgetId = null
+            )
+        }
+    }
+
+    fun moveShortcutToPage(shortcutId: String, targetPageIndex: Int) {
+        val pageLabel = uiState.value.preferences.desktopPages.getOrNull(targetPageIndex)?.title
+            ?: "Desktop ${targetPageIndex + 1}"
+        viewModelScope.launch {
+            prefsRepo.moveShortcutToPage(shortcutId, targetPageIndex)
+            showToast("Ikon dipindahkan ke $pageLabel")
+        }
+        dismissContextMenu()
+    }
+
+    fun moveWidgetToPage(appWidgetId: Int, targetPageIndex: Int) {
+        val pageLabel = uiState.value.preferences.desktopPages.getOrNull(targetPageIndex)?.title
+            ?: "Desktop ${targetPageIndex + 1}"
+        viewModelScope.launch {
+            prefsRepo.moveWidgetToPage(appWidgetId, targetPageIndex)
+            prefsRepo.setActiveDesktopPage(targetPageIndex)
+            showToast("Widget dipindahkan ke $pageLabel")
+        }
+        uiInteractionFlow.update { it.copy(editingWidgetId = null) }
+    }
+
+    fun openDesktopLayoutDialog() {
+        uiInteractionFlow.update {
+            it.copy(
+                showDesktopLayoutDialog = true,
+                activePanel = ActivePanel.NONE,
+                contextMenu = null
+            )
+        }
+    }
+
+    fun dismissDesktopLayoutDialog() {
+        uiInteractionFlow.update { it.copy(showDesktopLayoutDialog = false) }
     }
 
     fun setTaskbarAlignment(alignment: TaskbarAlignment) {
@@ -1515,7 +1684,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun commitNewDesktopWidget(appWidgetId: Int, item: AppWidgetItem) {
-        val count = uiState.value.preferences.desktopWidgets.size
+        val activePage = uiState.value.preferences.activeDesktopPage
+        val count = uiState.value.preferences.desktopWidgets.count { it.pageIndex == activePage }
         val startX = 108f + (count % 3) * 24f
         val startY = 20f + (count % 4) * 28f
         val widget = DesktopWidget(
@@ -1528,7 +1698,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             widthDp = item.defaultWidthDp,
             heightDp = item.defaultHeightDp,
             minWidthDp = item.minWidthDp,
-            minHeightDp = item.minHeightDp
+            minHeightDp = item.minHeightDp,
+            pageIndex = activePage
         )
         viewModelScope.launch {
             prefsRepo.addDesktopWidget(widget)

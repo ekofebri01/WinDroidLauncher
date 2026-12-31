@@ -32,13 +32,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,6 +70,7 @@ import com.example.model.DisplayOrientationMode
 import com.example.model.ExplorerLocation
 import com.example.model.GitHubUpdateStatus
 import com.example.model.ShortcutKind
+import com.example.model.StartupStage
 import com.example.model.WallpaperOption
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
@@ -75,15 +81,18 @@ import com.example.ui.components.UserFilesWindowContent
 import com.example.ui.components.Win11CalendarFlyout
 import com.example.ui.components.Win11ContextMenuDialog
 import com.example.ui.components.Win11DesktopGrid
+import com.example.ui.components.Win11DesktopLayoutDialog
+import com.example.ui.components.Win11DesktopPageIndicator
 import com.example.ui.components.Win11DesktopWidgetsLayer
 import com.example.ui.components.Win11ExplorerTabStrip
 import com.example.ui.components.Win11FileExplorerContent
 import com.example.ui.components.Win11HiddenTrayFlyout
+import com.example.ui.components.Win11BootScreen
 import com.example.ui.components.Win11InAppUpdateDialog
-import com.example.ui.components.Win11LockScreen
 import com.example.ui.components.Win11QuickSettingsFlyout
 import com.example.ui.components.Win11SettingsTitleBar
 import com.example.ui.components.Win11SettingsWindow
+import com.example.ui.components.Win11SignInScreen
 import com.example.ui.components.Win11StartMenu
 import com.example.ui.components.Win11TaskViewFlyout
 import com.example.ui.components.Win11Taskbar
@@ -364,19 +373,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Intercept Back button cleanly for panels/windows (standard launcher behavior)
+            // Intercept Back button cleanly for startup flow, panels, and windows
             BackHandler(
-                enabled = state.isLocked ||
+                enabled = state.startupStage != StartupStage.READY ||
+                    state.isLocked ||
                     state.showSafeHomeDialog ||
                     state.showWidgetPickerDialog ||
+                    state.showDesktopLayoutDialog ||
                     state.editingWidgetId != null ||
                     state.activePanel != ActivePanel.NONE ||
                     state.openWindows.any { !it.isMinimized } ||
                     state.contextMenu != null
             ) {
                 when {
+                    state.startupStage != StartupStage.READY || state.isLocked -> {
+                        // Keep startup boot / login screen active on Back press
+                    }
                     state.showSafeHomeDialog -> viewModel.dismissSafeHomeDialog()
                     state.showWidgetPickerDialog -> viewModel.dismissWidgetPicker()
+                    state.showDesktopLayoutDialog -> viewModel.dismissDesktopLayoutDialog()
                     state.contextMenu != null -> viewModel.dismissContextMenu()
                     state.editingWidgetId != null -> viewModel.stopEditingWidget()
                     state.activePanel != ActivePanel.NONE -> viewModel.closeAllPanels()
@@ -392,7 +407,6 @@ class MainActivity : ComponentActivity() {
                         val active = state.activeWindowType
                         if (active != null) viewModel.minimizeWindow(active)
                     }
-                    state.isLocked -> viewModel.unlockScreen()
                 }
             }
 
@@ -507,6 +521,50 @@ private fun Win11DesktopRoot(
 ) {
     val prefs = state.preferences
     val fallbackHomeApp = state.homeLauncherStatus.otherHomeLaunchers.firstOrNull()
+    val pageCount = prefs.desktopPages.size.coerceAtLeast(1)
+    val safeActivePage = prefs.activeDesktopPage.coerceIn(0, pageCount - 1)
+    val pagerState = rememberPagerState(
+        initialPage = safeActivePage,
+        pageCount = { pageCount }
+    )
+    val latestActivePage by rememberUpdatedState(safeActivePage)
+    val latestPageCount by rememberUpdatedState(pageCount)
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
+
+    LaunchedEffect(safeActivePage, pageCount) {
+        val target = safeActivePage.coerceIn(0, pageCount - 1)
+        if (pagerState.currentPage != target) {
+            isProgrammaticScroll = true
+            try {
+                pagerState.animateScrollToPage(target)
+            } finally {
+                isProgrammaticScroll = false
+            }
+        }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            Triple(pagerState.settledPage, pagerState.currentPage, pagerState.isScrollInProgress)
+        }.collect { (settled, current, scrolling) ->
+            if (!scrolling && !isProgrammaticScroll && settled == current) {
+                val clamped = settled.coerceIn(0, latestPageCount - 1)
+                if (clamped != latestActivePage) {
+                    viewModel.selectDesktopPage(clamped)
+                }
+            }
+        }
+    }
+
+    val shortcutCountsByPage = remember(state.desktopShortcutsByPage, pageCount) {
+        (0 until pageCount).map { idx ->
+            state.desktopShortcutsByPage.getOrElse(idx) { emptyList() }.size
+        }
+    }
+    val widgetCountsByPage = remember(prefs.desktopWidgets, pageCount) {
+        (0 until pageCount).map { idx ->
+            prefs.desktopWidgets.count { it.pageIndex.coerceIn(0, pageCount - 1) == idx }
+        }
+    }
 
     fun handleOpenShortcut(shortcut: DesktopShortcut) {
         when (shortcut.kind) {
@@ -549,29 +607,67 @@ private fun Win11DesktopRoot(
                     .fillMaxWidth()
                     .then(if (!prefs.hideSystemStatusBar) Modifier.statusBarsPadding() else Modifier)
             ) {
-                // Desktop Icons Grid
-                Win11DesktopGrid(
-                    shortcuts = state.desktopShortcuts,
-                    iconSize = prefs.desktopIconSize,
-                    selectedShortcutId = state.selectedShortcutId,
-                    onDesktopTap = { viewModel.closeAllPanels() },
-                    onDesktopLongPress = { viewModel.showDesktopBackgroundMenu() },
-                    onShortcutTap = { handleOpenShortcut(it) },
-                    onShortcutLongPress = { viewModel.showShortcutContextMenu(it) }
-                )
+                // Multi-page Virtual Desktops Pager (Icons + Per-Page Widgets)
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = state.editingWidgetId == null &&
+                        state.contextMenu == null &&
+                        state.activePanel == ActivePanel.NONE,
+                    key = { idx -> prefs.desktopPages.getOrNull(idx)?.id ?: "page_$idx" },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("desktop_pager")
+                ) { pageIdx ->
+                    val pageShortcuts = state.desktopShortcutsByPage.getOrElse(pageIdx) { emptyList() }
+                    val pageWidgets = prefs.desktopWidgets.filter {
+                        it.pageIndex.coerceIn(0, pageCount - 1) == pageIdx
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("desktop_page_$pageIdx")
+                    ) {
+                        Win11DesktopGrid(
+                            shortcuts = pageShortcuts,
+                            iconSize = prefs.desktopIconSize,
+                            gridColumns = prefs.desktopGridColumns,
+                            gridRows = prefs.desktopGridRows,
+                            desktopScale = prefs.desktopScale,
+                            selectedShortcutId = state.selectedShortcutId,
+                            onDesktopTap = { viewModel.closeAllPanels() },
+                            onDesktopLongPress = { viewModel.showDesktopBackgroundMenu() },
+                            onShortcutTap = { handleOpenShortcut(it) },
+                            onShortcutLongPress = { viewModel.showShortcutContextMenu(it) }
+                        )
 
-                // Resizable & Movable Desktop App Widgets Layer
-                Win11DesktopWidgetsLayer(
-                    widgets = prefs.desktopWidgets,
-                    widgetManager = viewModel.widgetManager,
-                    editingWidgetId = state.editingWidgetId,
-                    onStartEditing = { viewModel.startEditingWidget(it) },
-                    onStopEditing = { viewModel.stopEditingWidget() },
-                    onUpdateBounds = { id, x, y, w, h ->
-                        viewModel.updateWidgetBounds(id, x, y, w, h)
-                    },
-                    onReconfigureWidget = { viewModel.reconfigureDesktopWidget(it) },
-                    onRemoveWidget = { viewModel.removeDesktopWidget(it) }
+                        Win11DesktopWidgetsLayer(
+                            widgets = pageWidgets,
+                            widgetManager = viewModel.widgetManager,
+                            editingWidgetId = state.editingWidgetId,
+                            desktopPages = prefs.desktopPages,
+                            onStartEditing = { viewModel.startEditingWidget(it) },
+                            onStopEditing = { viewModel.stopEditingWidget() },
+                            onUpdateBounds = { id, x, y, w, h ->
+                                viewModel.updateWidgetBounds(id, x, y, w, h)
+                            },
+                            onReconfigureWidget = { viewModel.reconfigureDesktopWidget(it) },
+                            onMoveWidgetToPage = { id, targetIdx ->
+                                viewModel.moveWidgetToPage(id, targetIdx)
+                            },
+                            onRemoveWidget = { viewModel.removeDesktopWidget(it) }
+                        )
+                    }
+                }
+
+                // Bottom Page Dots Strip (visible when 2+ pages exist)
+                Win11DesktopPageIndicator(
+                    pages = prefs.desktopPages,
+                    activePageIndex = safeActivePage,
+                    onSelectPage = { viewModel.selectDesktopPage(it) },
+                    onAddPage = { viewModel.addDesktopPage() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 6.dp)
                 )
 
                 // Open Windows Layer
@@ -700,6 +796,7 @@ private fun Win11DesktopRoot(
                                 onPickCustomWallpaper = onPickCustomWallpaper,
                                 onOpenTaskbarSettings = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) },
                                 onOpenWidgetPicker = { viewModel.openWidgetPicker() },
+                                onOpenDesktopLayout = { viewModel.openDesktopLayoutDialog() },
                                 onRestoreDefaults = { viewModel.restoreDefaultShortcuts() },
                                 onOpenAppManager = { viewModel.openWindow(DesktopWindowType.RECYCLE_BIN_APPS) },
                                 onRequestSafeHomeSwitch = {
@@ -962,6 +1059,13 @@ private fun Win11DesktopRoot(
                     Win11TaskViewFlyout(
                         openWindows = state.openWindows,
                         recentApps = state.recentApps,
+                        desktopPages = prefs.desktopPages,
+                        activeDesktopPage = safeActivePage,
+                        shortcutCountsByPage = shortcutCountsByPage,
+                        widgetCountsByPage = widgetCountsByPage,
+                        onSelectDesktopPage = { viewModel.selectDesktopPage(it, closePanels = true) },
+                        onAddDesktopPage = { viewModel.addDesktopPage(closePanels = true) },
+                        onRemoveDesktopPage = { viewModel.removeDesktopPage(it) },
                         onFocusWindow = { viewModel.openWindow(it) },
                         onCloseWindow = { viewModel.closeWindow(it) },
                         onLaunchApp = { viewModel.launchApp(it) }
@@ -1047,9 +1151,18 @@ private fun Win11DesktopRoot(
                 },
                 fallbackHomeLabel = fallbackHomeApp?.label,
                 onSwitchToSystemHome = { viewModel.launchFallbackHomeLauncher(fallbackHomeApp) },
-                hasDesktopWidgets = prefs.desktopWidgets.isNotEmpty(),
+                hasDesktopWidgets = prefs.desktopWidgets.any {
+                    it.pageIndex.coerceIn(0, pageCount - 1) == safeActivePage
+                },
                 onAddWidget = { viewModel.openWidgetPicker() },
-                onEditWidgets = { viewModel.startEditingWidget(null) }
+                onEditWidgets = { viewModel.startEditingWidget(null) },
+                onOpenDesktopLayout = { viewModel.openDesktopLayoutDialog() },
+                desktopPages = prefs.desktopPages,
+                activeDesktopPage = safeActivePage,
+                onAddDesktopPage = { viewModel.addDesktopPage() },
+                onMoveShortcutToPage = { id, targetIdx ->
+                    viewModel.moveShortcutToPage(id, targetIdx)
+                }
             )
         }
 
@@ -1060,6 +1173,28 @@ private fun Win11DesktopRoot(
                 isLoading = state.isLoadingWidgets,
                 onSelectWidget = { viewModel.onWidgetPicked(it) },
                 onDismiss = { viewModel.dismissWidgetPicker() }
+            )
+        }
+
+        // 5b. Desktop Grid, Size & Icons Dialog
+        if (state.showDesktopLayoutDialog) {
+            Win11DesktopLayoutDialog(
+                preferences = prefs,
+                shortcutCountsByPage = shortcutCountsByPage,
+                widgetCountsByPage = widgetCountsByPage,
+                onSelectDesktopPage = { viewModel.selectDesktopPage(it) },
+                onAddDesktopPage = { viewModel.addDesktopPage() },
+                onRenameDesktopPage = { idx, title -> viewModel.renameDesktopPage(idx, title) },
+                onRemoveDesktopPage = { viewModel.removeDesktopPage(it) },
+                onSetGridColumns = { viewModel.setDesktopGridColumns(it) },
+                onSetGridRows = { viewModel.setDesktopGridRows(it) },
+                onSetDesktopScale = { viewModel.setDesktopScale(it) },
+                onSetIconSize = { viewModel.setDesktopIconSize(it) },
+                onSetDefaultShortcutVisible = { id, visible ->
+                    viewModel.setDefaultShortcutVisible(id, visible)
+                },
+                onResetDefaults = { viewModel.resetDesktopLayoutDefaults() },
+                onDismiss = { viewModel.dismissDesktopLayoutDialog() }
             )
         }
 
@@ -1081,20 +1216,32 @@ private fun Win11DesktopRoot(
             onDismiss = { viewModel.dismissInAppUpdateStage() }
         )
 
-        // 7. Lock Screen Overlay
+        // 7. Pre-Desktop Sign-In Login Overlay (Cold Start & Manual Lock/Sign Out)
         AnimatedVisibility(
-            visible = state.isLocked,
+            visible = state.isLocked ||
+                state.startupStage == StartupStage.LOGIN ||
+                state.startupStage == StartupStage.SIGNING_IN,
             enter = fadeIn(),
-            exit = fadeOut() + slideOutVertically { -it / 2 }
+            exit = fadeOut() + slideOutVertically { -it / 3 }
         ) {
-            Win11LockScreen(
+            Win11SignInScreen(
                 currentTimeMillis = state.currentTimeMillis,
                 use24HourClock = prefs.use24HourClock,
                 telemetry = state.telemetry,
                 userName = prefs.userName,
                 userAvatarUri = prefs.userAvatarUri,
-                onUnlock = { viewModel.unlockScreen() }
+                isSigningIn = state.startupStage == StartupStage.SIGNING_IN,
+                onSignInClick = { viewModel.signInFromLogin() }
             )
+        }
+
+        // 7b. Initial Windows 11 Boot Loading Overlay (2s on Cold Start)
+        AnimatedVisibility(
+            visible = state.startupStage == StartupStage.BOOTING,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Win11BootScreen()
         }
 
         // 8. Non-touch-intercepting In-App Night Light Overlay
