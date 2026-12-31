@@ -127,6 +127,8 @@ import com.example.model.GitHubUpdateState
 import com.example.model.GitHubUpdateStatus
 import com.example.model.HomeLauncherStatus
 import com.example.model.LauncherPreferences
+import com.example.model.NearbySharingMode
+import com.example.model.RingerModeOption
 import com.example.model.SystemTelemetry
 import com.example.model.WallpaperOption
 import com.example.model.Win11SettingsSection
@@ -286,7 +288,20 @@ fun Win11SettingsWindow(
     onOpenPrivacySettings: () -> Unit,
     onOpenLocationSettings: () -> Unit,
     onOpenSystemUpdateSettings: () -> Unit,
-    onOpenSystemSettings: () -> Unit
+    onOpenSystemSettings: () -> Unit,
+    onToggleMute: () -> Unit = {},
+    onMediaVolumeChange: (Int) -> Unit = {},
+    onRingVolumeChange: (Int) -> Unit = {},
+    onAlarmVolumeChange: (Int) -> Unit = {},
+    onRingerModeSelect: (RingerModeOption) -> Unit = {},
+    onSetNotificationsEnabled: (Boolean) -> Unit = {},
+    onSetShowTrayNotificationDot: (Boolean) -> Unit = {},
+    onSetUpdateAlertsEnabled: (Boolean) -> Unit = {},
+    onSetFocusHideNotificationDot: (Boolean) -> Unit = {},
+    onClearUpdateCache: () -> Unit = {},
+    onSetNearbySharingMode: (NearbySharingMode) -> Unit = {},
+    onToggleWifiOrPanel: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val winColors = LocalWin11Colors.current
     var searchQuery by remember { mutableStateOf("") }
@@ -437,7 +452,7 @@ fun Win11SettingsWindow(
                     subtitle = "Volume levels, output, input, sound devices",
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     keywords = "audio speaker volume ringtone media",
-                    onClick = onOpenSoundSettings
+                    onClick = { onNavigateSubPage(Win11SettingsSubPage.SOUND) }
                 )
             )
             add(
@@ -448,7 +463,7 @@ fun Win11SettingsWindow(
                     subtitle = "Alerts from apps and system, do not disturb",
                     icon = Icons.Rounded.Notifications,
                     keywords = "alerts banners badges app notifications",
-                    onClick = onOpenNotificationsSettings
+                    onClick = { onNavigateSubPage(Win11SettingsSubPage.NOTIFICATIONS) }
                 )
             )
             add(
@@ -459,7 +474,7 @@ fun Win11SettingsWindow(
                     subtitle = "Reduce distractions, Do Not Disturb access",
                     icon = Icons.Rounded.CenterFocusStrong,
                     keywords = "dnd do not disturb silent focus",
-                    onClick = onOpenFocusDndSettings
+                    onClick = { onNavigateSubPage(Win11SettingsSubPage.FOCUS) }
                 )
             )
             add(
@@ -470,7 +485,7 @@ fun Win11SettingsWindow(
                     subtitle = "Battery usage (${telemetry.batteryPercent}%), power saver",
                     icon = Icons.Rounded.BatteryChargingFull,
                     keywords = "battery charging power saver usage",
-                    onClick = onOpenBatterySettings
+                    onClick = { onNavigateSubPage(Win11SettingsSubPage.POWER_BATTERY) }
                 )
             )
             add(
@@ -486,7 +501,7 @@ fun Win11SettingsWindow(
                     ),
                     icon = Icons.Rounded.Storage,
                     keywords = "disk space files cleanup memory",
-                    onClick = onOpenStorageSettings
+                    onClick = { onNavigateSubPage(Win11SettingsSubPage.STORAGE) }
                 )
             )
             add(
@@ -497,7 +512,7 @@ fun Win11SettingsWindow(
                     subtitle = "Project to wireless displays & shared screens",
                     icon = Icons.Rounded.Cast,
                     keywords = "cast wireless display mirror screen",
-                    onClick = onOpenCastSettings
+                    onClick = { onNavigateSubPage(Win11SettingsSubPage.NEARBY_CAST) }
                 )
             )
             add(
@@ -508,7 +523,7 @@ fun Win11SettingsWindow(
                     subtitle = "${telemetry.deviceModel}, ${telemetry.androidVersion}",
                     icon = Icons.Rounded.Info,
                     keywords = "device specifications os version build model",
-                    onClick = onOpenAboutDeviceSettings
+                    onClick = { onNavigateSubPage(Win11SettingsSubPage.ABOUT) }
                 )
             )
 
@@ -1125,7 +1140,9 @@ fun Win11SettingsWindow(
 
             if (!isSearching &&
                 activeSection == Win11SettingsSection.SYSTEM &&
-                activeSubPage != Win11SettingsSubPage.NONE
+                (activeSubPage == Win11SettingsSubPage.DISPLAY ||
+                    activeSubPage == Win11SettingsSubPage.ADVANCED_DISPLAY ||
+                    activeSubPage == Win11SettingsSubPage.GRAPHICS)
             ) {
                 Win11DisplaySettingsSubPage(
                     subPage = activeSubPage,
@@ -1146,6 +1163,37 @@ fun Win11SettingsWindow(
                     onOpenCastSettings = onOpenCastSettings,
                     onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
                     onOpenAllAppsSettings = onOpenAllAppsSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            } else if (!isSearching &&
+                activeSection == Win11SettingsSection.SYSTEM &&
+                activeSubPage != Win11SettingsSubPage.NONE
+            ) {
+                Win11SystemSubPages(
+                    subPage = activeSubPage,
+                    isWide = isWide,
+                    preferences = preferences,
+                    telemetry = telemetry,
+                    githubUpdateState = githubUpdateState,
+                    onToggleDrawer = { isDrawerOpen = !isDrawerOpen },
+                    onNavigateSubPage = onNavigateSubPage,
+                    onToggleMute = onToggleMute,
+                    onMediaVolumeChange = onMediaVolumeChange,
+                    onRingVolumeChange = onRingVolumeChange,
+                    onAlarmVolumeChange = onAlarmVolumeChange,
+                    onRingerModeSelect = onRingerModeSelect,
+                    onBrightnessChange = onBrightnessChange,
+                    onSetNotificationsEnabled = onSetNotificationsEnabled,
+                    onSetShowTrayNotificationDot = onSetShowTrayNotificationDot,
+                    onSetUpdateAlertsEnabled = onSetUpdateAlertsEnabled,
+                    onSetFocusHideNotificationDot = onSetFocusHideNotificationDot,
+                    onClearUpdateCache = onClearUpdateCache,
+                    onSetNearbySharingMode = onSetNearbySharingMode,
+                    onToggleWifiOrPanel = onToggleWifiOrPanel,
+                    onSetUserName = onSetUserName,
+                    onShowMessage = onShowMessage,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -1172,7 +1220,7 @@ fun Win11SettingsWindow(
                     },
                     onPickAvatar = onPickUserAvatar,
                     onJumpToUpdate = { onSelectSection(Win11SettingsSection.WINDOWS_UPDATE) },
-                    onOpenStorage = onOpenStorageSettings,
+                    onOpenStorage = { onNavigateSubPage(Win11SettingsSubPage.STORAGE) },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +76,9 @@ fun Win11Taskbar(
     onTaskViewClick: () -> Unit,
     onFileExplorerClick: () -> Unit,
     onHiddenTrayClick: () -> Unit,
+    onWifiClick: () -> Unit = {},
+    onSoundClick: () -> Unit = {},
+    onBatteryClick: () -> Unit = {},
     onQuickSettingsClick: () -> Unit,
     onClockClick: () -> Unit,
     onShowDesktopClick: () -> Unit,
@@ -138,10 +142,11 @@ fun Win11Taskbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(barHeightDp.dp)
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 4.dp)
         ) {
             val isCompact = maxWidth < 460.dp
             val isExpanded = maxWidth >= 660.dp
+            val dockTilePad = if (isCompact) 6.dp else 9.dp
             val maxPinnedVisible = if (isCompact) 3 else if (isExpanded) 6 else 4
             val visiblePinned = if (preferences.showPinnedAppsInTaskbar) {
                 pinnedApps.take(maxPinnedVisible)
@@ -167,7 +172,7 @@ fun Win11Taskbar(
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 1.dp else 3.dp)
                     ) {
                         // Start Button
                         TaskbarActionTile(
@@ -175,6 +180,7 @@ fun Win11Taskbar(
                             hasOpenIndicator = showIndicator && activePanel == ActivePanel.START_MENU,
                             isFocusedIndicator = activePanel == ActivePanel.START_MENU,
                             tileHeight = tileHeight,
+                            horizontalPadding = dockTilePad,
                             onClick = onStartClick,
                             testTag = "taskbar_start_button"
                         ) {
@@ -222,6 +228,7 @@ fun Win11Taskbar(
                                     hasOpenIndicator = showIndicator && activePanel == ActivePanel.SEARCH,
                                     isFocusedIndicator = activePanel == ActivePanel.SEARCH,
                                     tileHeight = tileHeight,
+                                    horizontalPadding = dockTilePad,
                                     onClick = onSearchClick,
                                     testTag = "taskbar_search_button"
                                 ) {
@@ -242,6 +249,7 @@ fun Win11Taskbar(
                                 hasOpenIndicator = showIndicator && activePanel == ActivePanel.TASK_VIEW,
                                 isFocusedIndicator = activePanel == ActivePanel.TASK_VIEW,
                                 tileHeight = tileHeight,
+                                horizontalPadding = dockTilePad,
                                 onClick = onTaskViewClick,
                                 testTag = "taskbar_task_view_button"
                             ) {
@@ -262,6 +270,7 @@ fun Win11Taskbar(
                                 hasOpenIndicator = showIndicator && explorerWindow != null,
                                 isFocusedIndicator = explorerFocused,
                                 tileHeight = tileHeight,
+                                horizontalPadding = dockTilePad,
                                 onClick = onFileExplorerClick,
                                 testTag = "taskbar_file_explorer_button"
                             ) {
@@ -306,13 +315,7 @@ fun Win11Taskbar(
                 }
 
                 // Right: Authentic Windows 11 System Tray
-                val hasQuickTrayItems = preferences.showTrayNetwork ||
-                    preferences.showTrayVolume ||
-                    preferences.showTrayBattery
-                val hasAnyTrayContent = preferences.showHiddenTrayInTaskbar ||
-                    hasQuickTrayItems ||
-                    preferences.showTrayClock ||
-                    preferences.showDesktopButtonInTaskbar
+                val hasAnyTrayContent = true
 
                 if (hasAnyTrayContent) {
                     val traySpacing = if (isCompact) 1.dp else 3.dp
@@ -328,6 +331,30 @@ fun Win11Taskbar(
                             Color.Transparent
                         },
                         label = "tray_hidden_bg"
+                    )
+                    val wifiPillBg by animateColorAsState(
+                        targetValue = if (activePanel == ActivePanel.WIFI) {
+                            winColors.cardHover.copy(alpha = 0.92f)
+                        } else {
+                            Color.Transparent
+                        },
+                        label = "tray_wifi_bg"
+                    )
+                    val soundPillBg by animateColorAsState(
+                        targetValue = if (activePanel == ActivePanel.SOUND) {
+                            winColors.cardHover.copy(alpha = 0.92f)
+                        } else {
+                            Color.Transparent
+                        },
+                        label = "tray_sound_bg"
+                    )
+                    val batteryPillBg by animateColorAsState(
+                        targetValue = if (activePanel == ActivePanel.BATTERY) {
+                            winColors.cardHover.copy(alpha = 0.92f)
+                        } else {
+                            Color.Transparent
+                        },
+                        label = "tray_battery_bg"
                     )
                     val quickPillBg by animateColorAsState(
                         targetValue = if (activePanel == ActivePanel.QUICK_SETTINGS) {
@@ -355,7 +382,7 @@ fun Win11Taskbar(
                         if (preferences.showHiddenTrayInTaskbar) {
                             Box(
                                 modifier = Modifier
-                                    .size(width = if (isCompact) 24.dp else 28.dp, height = tileHeight)
+                                    .size(width = if (isCompact) 20.dp else 28.dp, height = tileHeight)
                                     .clip(pillCorner)
                                     .background(hiddenTrayBg)
                                     .then(
@@ -378,70 +405,128 @@ fun Win11Taskbar(
                             }
                         }
 
-                        // 2. Unified Quick Settings Pill (Wi-Fi / Volume / Battery)
-                        if (hasQuickTrayItems) {
+                        // 2a. Standalone Wi-Fi Pill
+                        if (preferences.showTrayNetwork) {
+                            Box(
+                                modifier = Modifier
+                                    .height(tileHeight)
+                                    .clip(pillCorner)
+                                    .background(wifiPillBg)
+                                    .then(
+                                        if (activePanel == ActivePanel.WIFI) {
+                                            Modifier.border(1.dp, winColors.subtleBorder, pillCorner)
+                                        } else Modifier
+                                    )
+                                    .clickable(onClick = onWifiClick)
+                                    .padding(horizontal = if (isCompact) 3.dp else 8.dp)
+                                    .testTag("tray_wifi_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Win11TrayWifiIcon(
+                                    isWifiConnected = telemetry.isWifiConnected,
+                                    isCellularConnected = telemetry.isCellularConnected,
+                                    tint = winColors.textPrimary,
+                                    size = 15.dp,
+                                    modifier = Modifier.testTag("tray_wifi_indicator")
+                                )
+                            }
+                        }
+
+                        // 2b. Standalone Sound Pill
+                        if (preferences.showTrayVolume) {
+                            Box(
+                                modifier = Modifier
+                                    .height(tileHeight)
+                                    .clip(pillCorner)
+                                    .background(soundPillBg)
+                                    .then(
+                                        if (activePanel == ActivePanel.SOUND) {
+                                            Modifier.border(1.dp, winColors.subtleBorder, pillCorner)
+                                        } else Modifier
+                                    )
+                                    .clickable(onClick = onSoundClick)
+                                    .padding(horizontal = if (isCompact) 3.dp else 8.dp)
+                                    .testTag("tray_sound_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Win11TrayVolumeIcon(
+                                    volume = telemetry.mediaVolume,
+                                    maxVolume = telemetry.maxMediaVolume,
+                                    isMuted = telemetry.isMuted,
+                                    tint = winColors.textPrimary,
+                                    size = 15.dp,
+                                    modifier = Modifier.testTag("tray_volume_indicator")
+                                )
+                            }
+                        }
+
+                        // 2c. Standalone Battery Pill
+                        if (preferences.showTrayBattery) {
                             Row(
                                 modifier = Modifier
                                     .height(tileHeight)
                                     .clip(pillCorner)
-                                    .background(quickPillBg)
+                                    .background(batteryPillBg)
                                     .then(
-                                        if (activePanel == ActivePanel.QUICK_SETTINGS) {
+                                        if (activePanel == ActivePanel.BATTERY) {
                                             Modifier.border(1.dp, winColors.subtleBorder, pillCorner)
                                         } else Modifier
                                     )
-                                    .clickable(onClick = onQuickSettingsClick)
-                                    .padding(horizontal = if (isCompact) 6.dp else 8.dp)
-                                    .testTag("tray_quick_settings_button"),
+                                    .clickable(onClick = onBatteryClick)
+                                    .padding(horizontal = if (isCompact) 3.dp else 8.dp)
+                                    .testTag("tray_battery_button"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 3.dp)
                             ) {
-                                if (preferences.showTrayNetwork) {
-                                    Win11TrayWifiIcon(
-                                        isWifiConnected = telemetry.isWifiConnected,
-                                        isCellularConnected = telemetry.isCellularConnected,
+                                Row(
+                                    modifier = Modifier.testTag("tray_battery_status"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 3.dp)
+                                ) {
+                                    Win11TrayBatteryIcon(
+                                        percent = telemetry.batteryPercent,
+                                        isCharging = telemetry.isCharging,
                                         tint = winColors.textPrimary,
-                                        size = 15.dp,
-                                        modifier = Modifier.testTag("tray_wifi_indicator")
+                                        size = 15.dp
                                     )
-                                }
-                                if (preferences.showTrayVolume) {
-                                    Win11TrayVolumeIcon(
-                                        volume = telemetry.mediaVolume,
-                                        maxVolume = telemetry.maxMediaVolume,
-                                        isMuted = telemetry.isMuted,
-                                        tint = winColors.textPrimary,
-                                        size = 15.dp,
-                                        modifier = Modifier.testTag("tray_volume_indicator")
-                                    )
-                                }
-                                if (preferences.showTrayBattery) {
-                                    Row(
-                                        modifier = Modifier.testTag("tray_battery_status"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Win11TrayBatteryIcon(
-                                            percent = telemetry.batteryPercent,
-                                            isCharging = telemetry.isCharging,
-                                            tint = winColors.textPrimary,
-                                            size = 15.dp
+                                    if (preferences.showTrayBatteryPercent) {
+                                        Text(
+                                            text = "${telemetry.batteryPercent}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = winColors.textPrimary,
+                                            maxLines = 1
                                         )
-                                        if (preferences.showTrayBatteryPercent) {
-                                            Text(
-                                                text = "${telemetry.batteryPercent}%",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    fontFeatureSettings = "tnum"
-                                                ),
-                                                color = winColors.textPrimary,
-                                                maxLines = 1
-                                            )
-                                        }
                                     }
                                 }
                             }
+                        }
+
+                        // 2d. Compact Quick Settings Button
+                        Box(
+                            modifier = Modifier
+                                .height(tileHeight)
+                                .clip(pillCorner)
+                                .background(quickPillBg)
+                                .then(
+                                    if (activePanel == ActivePanel.QUICK_SETTINGS) {
+                                        Modifier.border(1.dp, winColors.subtleBorder, pillCorner)
+                                    } else Modifier
+                                )
+                                .clickable(onClick = onQuickSettingsClick)
+                                .padding(horizontal = if (isCompact) 3.dp else 8.dp)
+                                .testTag("tray_quick_settings_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Quick Settings",
+                                tint = winColors.textPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
                         }
 
                         // 3. Clock, Date & Windows 11 Notification Bell
@@ -457,10 +542,10 @@ fun Win11Taskbar(
                                         } else Modifier
                                     )
                                     .clickable(onClick = onClockClick)
-                                    .padding(horizontal = if (isCompact) 6.dp else 8.dp)
+                                    .padding(horizontal = if (isCompact) 3.dp else 8.dp)
                                     .testTag("tray_clock_date_button"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 3.dp else 6.dp)
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.End,
@@ -508,7 +593,7 @@ fun Win11Taskbar(
                         if (preferences.showDesktopButtonInTaskbar) {
                             Box(
                                 modifier = Modifier
-                                    .width(10.dp)
+                                    .width(if (isCompact) 7.dp else 10.dp)
                                     .height(tileHeight)
                                     .clip(RoundedCornerShape(4.dp))
                                     .clickable(onClick = onShowDesktopClick)
@@ -538,6 +623,7 @@ private fun TaskbarActionTile(
     hasOpenIndicator: Boolean = false,
     isFocusedIndicator: Boolean = false,
     tileHeight: Dp = 44.dp,
+    horizontalPadding: Dp = 9.dp,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
@@ -554,7 +640,7 @@ private fun TaskbarActionTile(
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp)
+            .padding(horizontal = horizontalPadding)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {

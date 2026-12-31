@@ -396,6 +396,26 @@ class SystemRepository(private val context: Context) {
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || plugged != 0
+        val batteryPlugSource = when (plugged) {
+            BatteryManager.BATTERY_PLUGGED_AC -> "AC Adapter"
+            BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+            else -> null
+        }
+        val rawHealth = batteryIntent?.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)
+            ?: BatteryManager.BATTERY_HEALTH_UNKNOWN
+        val batteryHealth = when (rawHealth) {
+            BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+            BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+            BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+            BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over voltage"
+            BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+            else -> null
+        }
+        val rawTemp = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        val batteryTemperatureC = if (rawTemp > 0) rawTemp / 10f else null
+        val rawVoltage = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+        val batteryVoltageMv = if (rawVoltage > 0) rawVoltage else null
 
         var isWifi = false
         var isCellular = false
@@ -492,6 +512,10 @@ class SystemRepository(private val context: Context) {
         return SystemTelemetry(
             batteryPercent = batteryPercent.coerceIn(0, 100),
             isCharging = isCharging,
+            batteryPlugSource = batteryPlugSource,
+            batteryHealth = batteryHealth,
+            batteryTemperatureC = batteryTemperatureC,
+            batteryVoltageMv = batteryVoltageMv,
             isWifiConnected = isWifi,
             isCellularConnected = isCellular,
             networkLabel = networkLabel,

@@ -123,6 +123,9 @@ enum class ActivePanel {
     NONE,
     START_MENU,
     SEARCH,
+    WIFI,
+    SOUND,
+    BATTERY,
     QUICK_SETTINGS,
     CALENDAR_NOTIFICATIONS,
     TASK_VIEW,
@@ -163,7 +166,20 @@ enum class Win11SettingsSubPage {
     NONE,
     DISPLAY,
     ADVANCED_DISPLAY,
-    GRAPHICS
+    GRAPHICS,
+    SOUND,
+    NOTIFICATIONS,
+    FOCUS,
+    POWER_BATTERY,
+    STORAGE,
+    NEARBY_CAST,
+    ABOUT
+}
+
+enum class NearbySharingMode(val label: String) {
+    OFF("Off"),
+    MY_DEVICES("My devices only"),
+    EVERYONE("Everyone nearby")
 }
 
 enum class DisplayOrientationMode(val label: String) {
@@ -245,6 +261,10 @@ enum class RingerModeOption(val label: String) {
 data class SystemTelemetry(
     val batteryPercent: Int = 85,
     val isCharging: Boolean = false,
+    val batteryPlugSource: String? = null,
+    val batteryHealth: String? = null,
+    val batteryTemperatureC: Float? = null,
+    val batteryVoltageMv: Int? = null,
     val isWifiConnected: Boolean = true,
     val isCellularConnected: Boolean = false,
     val networkLabel: String = "Wi-Fi",
@@ -332,7 +352,11 @@ data class LauncherPreferences(
     val desktopScale: Float = 1.0f,
     val desktopPages: List<DesktopPage> = listOf(DesktopPage(id = "desktop_1", title = "Desktop 1")),
     val activeDesktopPage: Int = 0,
-    val desktopShortcutPages: Map<String, Int> = emptyMap()
+    val desktopShortcutPages: Map<String, Int> = emptyMap(),
+    val notificationsEnabled: Boolean = true,
+    val updateAlertsEnabled: Boolean = true,
+    val focusHideNotificationDot: Boolean = true,
+    val nearbySharingMode: NearbySharingMode = NearbySharingMode.MY_DEVICES
 )
 
 @Immutable

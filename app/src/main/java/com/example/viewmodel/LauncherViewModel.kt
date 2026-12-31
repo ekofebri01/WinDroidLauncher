@@ -38,6 +38,7 @@ import com.example.model.TaskbarSearchMode
 import com.example.model.TaskbarStyle
 import com.example.model.WallpaperOption
 import com.example.model.WifiScanState
+import com.example.model.NearbySharingMode
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
 import kotlinx.coroutines.Job
@@ -464,10 +465,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun togglePanel(panel: ActivePanel) {
+        var openingWifi = false
         var openingQuickSettings = false
+        var openingTelemetryPanel = false
         uiInteractionFlow.update { current ->
             val next = if (current.activePanel == panel) ActivePanel.NONE else panel
+            openingWifi = next == ActivePanel.WIFI
             openingQuickSettings = next == ActivePanel.QUICK_SETTINGS
+            openingTelemetryPanel = next == ActivePanel.SOUND || next == ActivePanel.BATTERY
             current.copy(
                 activePanel = next,
                 searchQuery = if (next == ActivePanel.START_MENU || next == ActivePanel.SEARCH) "" else current.searchQuery,
@@ -476,9 +481,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 contextMenu = null
             )
         }
-        if (openingQuickSettings) {
+        if (openingWifi || openingQuickSettings || openingTelemetryPanel) {
             refreshTelemetry()
-            refreshWifiPermissionState()
+            if (openingWifi || openingQuickSettings) {
+                refreshWifiPermissionState()
+            }
+            if (!openingQuickSettings) {
+                if (!openingWifi) stopWifiScan()
+                stopBluetoothDiscovery()
+                stopTorchSos()
+            }
         } else {
             stopWifiScan()
             stopBluetoothDiscovery()
@@ -611,7 +623,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     popped = true
                     current.copy(activeSettingsSubPage = Win11SettingsSubPage.DISPLAY)
                 }
-                current.activeSettingsSubPage == Win11SettingsSubPage.DISPLAY -> {
+                current.activeSettingsSubPage != Win11SettingsSubPage.NONE -> {
                     popped = true
                     current.copy(activeSettingsSubPage = Win11SettingsSubPage.NONE)
                 }
@@ -1051,6 +1063,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setShowTrayNotificationDot(show: Boolean) {
         viewModelScope.launch { prefsRepo.setShowTrayNotificationDot(show) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setNotificationsEnabled(enabled) }
+    }
+
+    fun setUpdateAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setUpdateAlertsEnabled(enabled) }
+    }
+
+    fun setFocusHideNotificationDot(hide: Boolean) {
+        viewModelScope.launch { prefsRepo.setFocusHideNotificationDot(hide) }
+    }
+
+    fun setNearbySharingMode(mode: NearbySharingMode) {
+        viewModelScope.launch { prefsRepo.setNearbySharingMode(mode) }
+    }
+
+    fun clearUpdateCache() {
+        viewModelScope.launch {
+            githubUpdateRepo.cleanupUpdateFiles(getApplication())
+            showToast("Update cache cleared")
+        }
     }
 
     fun setShowDesktopButtonInTaskbar(show: Boolean) {

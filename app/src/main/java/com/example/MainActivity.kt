@@ -96,7 +96,10 @@ import com.example.ui.components.Win11SignInScreen
 import com.example.ui.components.Win11StartMenu
 import com.example.ui.components.Win11TaskViewFlyout
 import com.example.ui.components.Win11Taskbar
+import com.example.ui.components.Win11BatteryFlyout
+import com.example.ui.components.Win11SoundFlyout
 import com.example.ui.components.Win11TaskbarPanelSettingsContent
+import com.example.ui.components.Win11WifiFlyout
 import com.example.ui.components.Win11WidgetPickerDialog
 import com.example.ui.components.Win11WindowFrame
 import com.example.ui.theme.Win11LauncherTheme
@@ -841,7 +844,20 @@ private fun Win11DesktopRoot(
                                 onOpenPrivacySettings = { viewModel.openPrivacySettings() },
                                 onOpenLocationSettings = { viewModel.openLocationSettings() },
                                 onOpenSystemUpdateSettings = { viewModel.openSystemUpdateSettings() },
-                                onOpenSystemSettings = { viewModel.openSystemSettings() }
+                                onOpenSystemSettings = { viewModel.openSystemSettings() },
+                                onToggleMute = { viewModel.toggleMute() },
+                                onMediaVolumeChange = { viewModel.setMediaVolume(it) },
+                                onRingVolumeChange = { viewModel.setRingVolume(it) },
+                                onAlarmVolumeChange = { viewModel.setAlarmVolume(it) },
+                                onRingerModeSelect = { viewModel.setRingerMode(it) },
+                                onSetNotificationsEnabled = { viewModel.setNotificationsEnabled(it) },
+                                onSetShowTrayNotificationDot = { viewModel.setShowTrayNotificationDot(it) },
+                                onSetUpdateAlertsEnabled = { viewModel.setUpdateAlertsEnabled(it) },
+                                onSetFocusHideNotificationDot = { viewModel.setFocusHideNotificationDot(it) },
+                                onClearUpdateCache = { viewModel.clearUpdateCache() },
+                                onSetNearbySharingMode = { viewModel.setNearbySharingMode(it) },
+                                onToggleWifiOrPanel = { viewModel.toggleWifiOrOpenPanel() },
+                                onShowMessage = { viewModel.showToast(it) }
                             )
                             DesktopWindowType.TASKBAR_PANEL_SETTINGS -> Win11TaskbarPanelSettingsContent(
                                 preferences = prefs,
@@ -1029,6 +1045,67 @@ private fun Win11DesktopRoot(
                     )
                 }
 
+                // Standalone Wi-Fi Flyout
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.activePanel == ActivePanel.WIFI,
+                    enter = fadeIn() + slideInVertically { it / 3 },
+                    exit = fadeOut() + slideOutVertically { it / 3 },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                ) {
+                    Win11WifiFlyout(
+                        telemetry = state.telemetry,
+                        wifiScanState = wifiScanState,
+                        onDismiss = { viewModel.closeAllPanels() },
+                        onToggleWifi = { viewModel.toggleWifiOrOpenPanel() },
+                        onStartScan = { viewModel.startWifiScan() },
+                        onStopScan = { viewModel.stopWifiScan() },
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenLocationSettings = { viewModel.openLocationSettings() },
+                        onOpenWifiPanel = { viewModel.openWifiPanel() },
+                        onOpenWifiSettings = { viewModel.openWifiSettings() }
+                    )
+                }
+
+                // Standalone Sound Mixer Flyout
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.activePanel == ActivePanel.SOUND,
+                    enter = fadeIn() + slideInVertically { it / 3 },
+                    exit = fadeOut() + slideOutVertically { it / 3 },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                ) {
+                    Win11SoundFlyout(
+                        telemetry = state.telemetry,
+                        onDismiss = { viewModel.closeAllPanels() },
+                        onToggleMute = { viewModel.toggleMute() },
+                        onMediaVolumeChange = { viewModel.setMediaVolume(it) },
+                        onRingVolumeChange = { viewModel.setRingVolume(it) },
+                        onAlarmVolumeChange = { viewModel.setAlarmVolume(it) },
+                        onRingerModeSelect = { viewModel.setRingerMode(it) },
+                        onOpenSoundSettings = { viewModel.openSoundSettings() }
+                    )
+                }
+
+                // Standalone Battery & Power Flyout
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.activePanel == ActivePanel.BATTERY,
+                    enter = fadeIn() + slideInVertically { it / 3 },
+                    exit = fadeOut() + slideOutVertically { it / 3 },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                ) {
+                    Win11BatteryFlyout(
+                        telemetry = state.telemetry,
+                        onDismiss = { viewModel.closeAllPanels() },
+                        onOpenBatterySettings = { viewModel.openBatterySettings() },
+                        onOpenQuickSettings = { viewModel.togglePanel(ActivePanel.QUICK_SETTINGS) }
+                    )
+                }
+
                 // Calendar & Notifications Flyout
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.activePanel == ActivePanel.CALENDAR_NOTIFICATIONS,
@@ -1113,6 +1190,9 @@ private fun Win11DesktopRoot(
                     viewModel.focusOrToggleWindowFromTaskbar(DesktopWindowType.FILE_EXPLORER)
                 },
                 onHiddenTrayClick = { viewModel.togglePanel(ActivePanel.HIDDEN_TRAY) },
+                onWifiClick = { viewModel.togglePanel(ActivePanel.WIFI) },
+                onSoundClick = { viewModel.togglePanel(ActivePanel.SOUND) },
+                onBatteryClick = { viewModel.togglePanel(ActivePanel.BATTERY) },
                 onQuickSettingsClick = { viewModel.togglePanel(ActivePanel.QUICK_SETTINGS) },
                 onClockClick = { viewModel.togglePanel(ActivePanel.CALENDAR_NOTIFICATIONS) },
                 onShowDesktopClick = { viewModel.showDesktop() },
@@ -1231,7 +1311,14 @@ private fun Win11DesktopRoot(
                 userName = prefs.userName,
                 userAvatarUri = prefs.userAvatarUri,
                 isSigningIn = state.startupStage == StartupStage.SIGNING_IN,
-                onSignInClick = { viewModel.signInFromLogin() }
+                onSignInClick = { viewModel.signInFromLogin() },
+                backgroundContent = {
+                    WallpaperBackground(
+                        option = prefs.wallpaperOption,
+                        customUri = prefs.customWallpaperUri,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             )
         }
 

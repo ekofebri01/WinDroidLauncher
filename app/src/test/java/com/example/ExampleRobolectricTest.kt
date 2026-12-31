@@ -375,6 +375,9 @@ class ExampleRobolectricTest {
 
         // Verify all Windows 11 System Tray clusters are displayed
         composeRule.onNodeWithTag("tray_hidden_icons_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("tray_wifi_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("tray_sound_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("tray_battery_button").assertIsDisplayed()
         composeRule.onNodeWithTag("tray_quick_settings_button").assertIsDisplayed()
         composeRule.onNodeWithTag("tray_wifi_indicator", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("tray_volume_indicator", useUnmergedTree = true).assertIsDisplayed()
@@ -388,10 +391,35 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("win11_hidden_tray_flyout").assertIsDisplayed()
 
-        // Open Quick Settings Flyout and verify Customize System Tray + Personalize footer
+        // Open standalone Wi-Fi Flyout directly from the separate Wi-Fi taskbar button
+        composeRule.onNodeWithTag("tray_wifi_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("win11_wifi_flyout").assertIsDisplayed()
+        composeRule.onNodeWithTag("qs_wifi_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("win11_quick_settings").assertDoesNotExist()
+
+        // Open standalone Sound Mixer Flyout directly from the separate Sound taskbar button
+        composeRule.onNodeWithTag("tray_sound_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("win11_sound_flyout").assertIsDisplayed()
+        composeRule.onNodeWithTag("qs_sound_mixer_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("win11_wifi_flyout").assertDoesNotExist()
+        composeRule.onNodeWithTag("win11_quick_settings").assertDoesNotExist()
+
+        // Open standalone Battery Flyout directly from the separate Battery taskbar button
+        composeRule.onNodeWithTag("tray_battery_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("win11_battery_flyout").assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_flyout_percent").assertIsDisplayed()
+        composeRule.onNodeWithTag("battery_flyout_settings_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("win11_sound_flyout").assertDoesNotExist()
+        composeRule.onNodeWithTag("win11_quick_settings").assertDoesNotExist()
+
+        // Open Quick Settings Flyout from the compact Quick Settings taskbar button
         composeRule.onNodeWithTag("tray_quick_settings_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("win11_quick_settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("win11_battery_flyout").assertDoesNotExist()
         composeRule.onNodeWithTag("quick_settings_tray_customize").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_settings_personalize_button").assertIsDisplayed()
 
@@ -747,5 +775,46 @@ class ExampleRobolectricTest {
             }
         }
     }
-}
 
+    @Test
+    fun `windows 11 settings system subpages open inside launcher for sound through about`() {
+        passBootAndLogin()
+
+        // Open Settings > System
+        composeRule.onNodeWithTag("taskbar_start_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("start_settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
+
+        val checks = listOf(
+            "settings_row_sys_sound" to "sound_output_card",
+            "settings_row_sys_notifications" to "notifications_main_card",
+            "settings_row_sys_focus" to "focus_session_card",
+            "settings_row_sys_power" to "power_hero_card",
+            "settings_row_sys_storage" to "storage_hero_card",
+            "settings_row_sys_cast" to "nearby_sharing_card",
+            "settings_row_sys_about" to "about_device_card"
+        )
+
+        checks.forEach { (rowTag, cardTag) ->
+            composeRule.onNodeWithTag(rowTag).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_system_subpage").assertIsDisplayed()
+            composeRule.onNodeWithTag(cardTag).assertIsDisplayed()
+            composeRule.onNodeWithTag("system_breadcrumb_system").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
+        }
+
+        // Verify Focus timer duration switch works cleanly inside Focus sub-page
+        composeRule.onNodeWithTag("settings_row_sys_focus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focus_duration_15").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("15:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_title_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
+    }
+}

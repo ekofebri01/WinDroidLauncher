@@ -110,6 +110,50 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
+fun Win11WifiFlyout(
+    telemetry: SystemTelemetry,
+    wifiScanState: WifiScanState,
+    onDismiss: () -> Unit,
+    onToggleWifi: () -> Unit,
+    onStartScan: () -> Unit,
+    onStopScan: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onOpenWifiPanel: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val winColors = LocalWin11Colors.current
+    val shape = RoundedCornerShape(12.dp)
+
+    Surface(
+        modifier = modifier
+            .widthIn(max = 376.dp)
+            .fillMaxWidth()
+            .shadow(24.dp, shape)
+            .border(1.dp, winColors.border, shape)
+            .testTag("win11_wifi_flyout"),
+        shape = shape,
+        color = winColors.micaSurface
+    ) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Win11WifiFloatingPanel(
+                telemetry = telemetry,
+                wifiScanState = wifiScanState,
+                onBack = onDismiss,
+                onToggleWifi = onToggleWifi,
+                onStartScan = onStartScan,
+                onStopScan = onStopScan,
+                onRequestLocationPermission = onRequestLocationPermission,
+                onOpenLocationSettings = onOpenLocationSettings,
+                onOpenWifiPanel = onOpenWifiPanel,
+                onOpenWifiSettings = onOpenWifiSettings
+            )
+        }
+    }
+}
+
+@Composable
 fun Win11QuickSettingsFlyout(
     telemetry: SystemTelemetry,
     wifiScanState: WifiScanState,

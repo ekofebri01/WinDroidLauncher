@@ -15,6 +15,7 @@ import com.example.model.DesktopPage
 import com.example.model.DesktopWidget
 import com.example.model.DisplayOrientationMode
 import com.example.model.LauncherPreferences
+import com.example.model.NearbySharingMode
 import com.example.model.TaskbarAlignment
 import com.example.model.TaskbarIconSize
 import com.example.model.TaskbarSearchMode
@@ -81,6 +82,10 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DESKTOP_PAGES = stringPreferencesKey("desktop_pages")
         val ACTIVE_DESKTOP_PAGE = intPreferencesKey("active_desktop_page")
         val DESKTOP_SHORTCUT_PAGES = stringPreferencesKey("desktop_shortcut_pages")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val UPDATE_ALERTS_ENABLED = booleanPreferencesKey("update_alerts_enabled")
+        val FOCUS_HIDE_NOTIFICATION_DOT = booleanPreferencesKey("focus_hide_notification_dot")
+        val NEARBY_SHARING_MODE = stringPreferencesKey("nearby_sharing_mode")
     }
 
     val preferencesFlow: Flow<LauncherPreferences> = context.launcherDataStore.data.map { prefs ->
@@ -153,7 +158,13 @@ class LauncherPreferencesRepository(private val context: Context) {
             desktopPages = decodePages(prefs[Keys.DESKTOP_PAGES]),
             activeDesktopPage = (prefs[Keys.ACTIVE_DESKTOP_PAGE] ?: 0)
                 .coerceIn(0, (decodePages(prefs[Keys.DESKTOP_PAGES]).size - 1).coerceAtLeast(0)),
-            desktopShortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES])
+            desktopShortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES]),
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            updateAlertsEnabled = prefs[Keys.UPDATE_ALERTS_ENABLED] ?: true,
+            focusHideNotificationDot = prefs[Keys.FOCUS_HIDE_NOTIFICATION_DOT] ?: true,
+            nearbySharingMode = prefs[Keys.NEARBY_SHARING_MODE]?.let { name ->
+                NearbySharingMode.entries.firstOrNull { it.name == name }
+            } ?: NearbySharingMode.MY_DEVICES
         )
     }
 
@@ -213,6 +224,22 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.ACTIVE_DESKTOP_PAGE] = 0
             prefs.remove(Keys.DESKTOP_SHORTCUT_PAGES)
         }
+    }
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.launcherDataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setUpdateAlertsEnabled(enabled: Boolean) {
+        context.launcherDataStore.edit { it[Keys.UPDATE_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setFocusHideNotificationDot(hide: Boolean) {
+        context.launcherDataStore.edit { it[Keys.FOCUS_HIDE_NOTIFICATION_DOT] = hide }
+    }
+
+    suspend fun setNearbySharingMode(mode: NearbySharingMode) {
+        context.launcherDataStore.edit { it[Keys.NEARBY_SHARING_MODE] = mode.name }
     }
 
     suspend fun setActiveDesktopPage(index: Int) {

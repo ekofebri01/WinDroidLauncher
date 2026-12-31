@@ -238,7 +238,7 @@ fun Win11DisplaySettingsSubPage(
                     onOpenDisplaySettings = onOpenDisplaySettings,
                     onOpenAllAppsSettings = onOpenAllAppsSettings
                 )
-                Win11SettingsSubPage.NONE -> Unit
+                else -> Unit
             }
         }
     }
