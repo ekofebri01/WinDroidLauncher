@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -230,9 +231,12 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_hero_rename_save").performClick()
         composeRule.waitForIdle()
 
-        // Navigate to Apps -> open Safe Home Chooser Dialog
+        // Navigate to Apps -> Default home launcher subpage -> open Safe Home Chooser Dialog
         openSettingsCategory("settings_tab_APPS")
         composeRule.onNodeWithTag("settings_row_apps_home").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("apps_home_status_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("apps_home_choose_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("safe_home_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("safe_home_confirm_button").assertIsDisplayed()
@@ -845,4 +849,234 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_system_hero_card").assertIsDisplayed()
     }
+
+    @Test
+    fun `desktop shortcut long press and drag snaps to empty cell and swaps on occupied cell`() {
+        passBootAndLogin()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = LauncherPreferencesRepository(context)
+
+        try {
+            val density = context.resources.displayMetrics.density
+            val thisPcInitial = composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").getBoundsInRoot()
+            val personalizeInitial = composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").getBoundsInRoot()
+            val cellStepXPx = ((thisPcInitial.right - thisPcInitial.left).value + 8f) * density
+
+            // 1. Long-press and drag "This PC" two columns to the right into an empty cell
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").performTouchInput {
+                down(center)
+                advanceEventTime(600L)
+                moveBy(Offset(x = cellStepXPx * 2f, y = 0f))
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("desktop_drop_target").assertIsDisplayed()
+            composeRule.onNodeWithTag("desktop_drag_ghost").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").performTouchInput {
+                up()
+            }
+
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                val moved = composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").getBoundsInRoot()
+                moved.left > thisPcInitial.right
+            }
+
+            // Neighbor shortcut stays anchored in its original column instead of shifting up
+            val personalizeAfterMove = composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").getBoundsInRoot()
+            assertEquals(personalizeInitial.left.value, personalizeAfterMove.left.value, 1f)
+            assertEquals(personalizeInitial.top.value, personalizeAfterMove.top.value, 1f)
+
+            // 2. Drag "This PC" directly onto "Personalize" cell to verify swap
+            val thisPcBeforeSwap = composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").getBoundsInRoot()
+            val dxPx = (personalizeAfterMove.centerX() - thisPcBeforeSwap.centerX()) * density
+            val dyPx = (personalizeAfterMove.centerY() - thisPcBeforeSwap.centerY()) * density
+
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").performTouchInput {
+                down(center)
+                advanceEventTime(600L)
+                moveBy(Offset(x = dxPx, y = dyPx))
+                up()
+            }
+
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                val thisPcAfterSwap = composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").getBoundsInRoot()
+                val personalizeAfterSwap = composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").getBoundsInRoot()
+                kotlin.math.abs(thisPcAfterSwap.left.value - personalizeInitial.left.value) < 4f &&
+                    kotlin.math.abs(thisPcAfterSwap.top.value - personalizeInitial.top.value) < 4f &&
+                    kotlin.math.abs(personalizeAfterSwap.left.value - thisPcBeforeSwap.left.value) < 4f &&
+                    kotlin.math.abs(personalizeAfterSwap.top.value - thisPcBeforeSwap.top.value) < 4f
+            }
+        } finally {
+            runBlocking {
+                repo.clearShortcutGridPositions()
+            }
+        }
+    }
+
+    @Test
+    fun `all settings categories open windows 11 subpages and installed apps manager is merged cleanly`() {
+        passBootAndLogin()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = LauncherPreferencesRepository(context)
+
+        try {
+            // 1. Verify legacy standalone "builtin_apps" Start Menu pin is removed
+            composeRule.onNodeWithTag("taskbar_start_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("start_pinned_builtin_apps").assertDoesNotExist()
+
+            // 2. Open Settings from Start Menu -> test Apps > Installed apps, Android app settings, Default home, Default apps
+            composeRule.onNodeWithTag("start_settings_button").performClick()
+            composeRule.waitForIdle()
+            openSettingsCategory("settings_tab_APPS")
+
+            composeRule.onNodeWithTag("settings_row_apps_installed").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_apps_installed_subpage").assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_installed_search").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_filter_all").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_filter_desktop").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_filter_start_pinned").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_breadcrumb_apps").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_row_apps_android").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_apps_android_subpage").assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_title_back_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_row_apps_home").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("apps_home_status_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_home_choose_button").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_title_back_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_row_apps_defaults").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("apps_defaults_hero_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_default_row_browser").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("apps_default_row_home").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_title_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Helper to check each category's subpages and navigate back via back button
+            fun verifyCategorySubPages(tabTag: String, rowToAssertTag: List<Pair<String, String>>) {
+                openSettingsCategory(tabTag)
+                rowToAssertTag.forEach { (rowTag, targetTag) ->
+                    composeRule.onNodeWithTag(rowTag).performScrollTo().performClick()
+                    composeRule.waitForIdle()
+                    composeRule.onNodeWithTag(targetTag).performScrollTo().assertIsDisplayed()
+                    composeRule.onNodeWithTag("settings_title_back_button").performClick()
+                    composeRule.waitForIdle()
+                }
+            }
+
+            // 3. Bluetooth & devices
+            verifyCategorySubPages(
+                tabTag = "settings_tab_BLUETOOTH",
+                rowToAssertTag = listOf(
+                    "settings_row_bt_devices" to "bt_paired_devices_card",
+                    "settings_row_bt_cast" to "bt_displays_card",
+                    "settings_row_bt_keyboard" to "bt_input_card",
+                    "settings_row_bt_system" to "bt_hardware_card"
+                )
+            )
+
+            // 4. Network & internet
+            verifyCategorySubPages(
+                tabTag = "settings_tab_NETWORK",
+                rowToAssertTag = listOf(
+                    "settings_row_net_wifi" to "net_wifi_card",
+                    "settings_row_net_cellular" to "net_cellular_card",
+                    "settings_row_net_airplane" to "net_airplane_card",
+                    "settings_row_net_hotspot" to "net_hotspot_card",
+                    "settings_row_net_vpn" to "net_vpn_card"
+                )
+            )
+
+            // 5. Personalization (Background & Colors subpages + existing modal rows)
+            verifyCategorySubPages(
+                tabTag = "settings_tab_PERSONALIZATION",
+                rowToAssertTag = listOf(
+                    "settings_row_pers_themes" to "pers_bg_preview_card",
+                    "settings_row_pers_colors" to "pers_colors_card"
+                )
+            )
+            composeRule.onNodeWithTag("settings_row_pers_taskbar").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_row_pers_widgets").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_row_pers_desktop_layout").performScrollTo().assertIsDisplayed()
+
+            // 6. Accounts
+            verifyCategorySubPages(
+                tabTag = "settings_tab_ACCOUNTS",
+                rowToAssertTag = listOf(
+                    "settings_row_acc_info" to "acc_your_info_card",
+                    "settings_row_acc_sync" to "acc_sync_work_card"
+                )
+            )
+
+            // 7. Time & language (including 24-hour switch toggle inside Date & time)
+            verifyCategorySubPages(
+                tabTag = "settings_tab_TIME_LANGUAGE",
+                rowToAssertTag = listOf(
+                    "settings_row_time_date" to "time_24h_switch",
+                    "settings_row_time_lang" to "time_lang_card",
+                    "settings_row_time_typing" to "time_typing_card"
+                )
+            )
+
+            // 8. Gaming
+            verifyCategorySubPages(
+                tabTag = "settings_tab_GAMING",
+                rowToAssertTag = listOf(
+                    "settings_row_game_perf" to "game_mode_card",
+                    "settings_row_game_audio" to "game_audio_card"
+                )
+            )
+
+            // 9. Accessibility
+            verifyCategorySubPages(
+                tabTag = "settings_tab_ACCESSIBILITY",
+                rowToAssertTag = listOf(
+                    "settings_row_acc_vision" to "access_vision_card",
+                    "settings_row_acc_captions" to "access_captions_card"
+                )
+            )
+
+            // 10. Privacy & security
+            verifyCategorySubPages(
+                tabTag = "settings_tab_PRIVACY_SECURITY",
+                rowToAssertTag = listOf(
+                    "settings_row_priv_security" to "priv_security_card",
+                    "settings_row_priv_dashboard" to "priv_permissions_card",
+                    "settings_row_priv_location" to "priv_location_card"
+                )
+            )
+
+            // 11. Close Settings, open This PC -> tap "Apps (...)" -> routes to Settings > Apps > Installed apps
+            composeRule.onNodeWithTag("window_close_SETTINGS_PERSONALIZE").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_this_pc_list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("explorer_apps_button"))
+            composeRule.onNodeWithTag("explorer_apps_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_apps_installed_subpage").assertIsDisplayed()
+        } finally {
+            runBlocking {
+                repo.setDarkTheme(true)
+                repo.setNightLightEnabled(false)
+            }
+        }
+    }
+
+    private fun androidx.compose.ui.unit.DpRect.centerX(): Float =
+        ((left + right).value / 2f)
+
+    private fun androidx.compose.ui.unit.DpRect.centerY(): Float =
+        ((top + bottom).value / 2f)
 }
+

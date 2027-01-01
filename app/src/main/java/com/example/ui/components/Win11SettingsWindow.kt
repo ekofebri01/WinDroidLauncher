@@ -126,13 +126,16 @@ import com.example.model.DisplayOrientationMode
 import com.example.model.GitHubUpdateState
 import com.example.model.GitHubUpdateStatus
 import com.example.model.HomeLauncherStatus
+import com.example.model.InstalledApp
 import com.example.model.LauncherPreferences
 import com.example.model.NearbySharingMode
 import com.example.model.RingerModeOption
+import com.example.model.SettingsEnvironmentInfo
 import com.example.model.SystemTelemetry
 import com.example.model.WallpaperOption
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
+import com.example.model.WorkProfileStatus
 import com.example.ui.theme.LocalWin11Colors
 import java.util.Locale
 
@@ -231,6 +234,10 @@ fun Win11SettingsWindow(
     telemetry: SystemTelemetry,
     homeLauncherStatus: HomeLauncherStatus,
     githubUpdateState: GitHubUpdateState,
+    installedApps: List<InstalledApp> = emptyList(),
+    workProfileStatus: WorkProfileStatus = WorkProfileStatus(),
+    environmentInfo: SettingsEnvironmentInfo = SettingsEnvironmentInfo(),
+    currentTimeMillis: Long = System.currentTimeMillis(),
     onSelectSection: (Win11SettingsSection) -> Unit,
     onNavigateSubPage: (Win11SettingsSubPage) -> Unit,
     onBrightnessChange: (Int) -> Unit,
@@ -251,7 +258,6 @@ fun Win11SettingsWindow(
     onOpenWidgetPicker: () -> Unit,
     onOpenDesktopLayout: () -> Unit,
     onRestoreDefaults: () -> Unit,
-    onOpenAppManager: () -> Unit,
     onRequestSafeHomeSwitch: () -> Unit,
     onSetSafeHomeGuard: (Boolean) -> Unit,
     onSet24HourClock: (Boolean) -> Unit,
@@ -289,6 +295,16 @@ fun Win11SettingsWindow(
     onOpenLocationSettings: () -> Unit,
     onOpenSystemUpdateSettings: () -> Unit,
     onOpenSystemSettings: () -> Unit,
+    onLaunchApp: (InstalledApp) -> Unit = {},
+    onToggleDesktopApp: (String) -> Unit = {},
+    onTogglePinStart: (String) -> Unit = {},
+    onTogglePinTaskbar: (String) -> Unit = {},
+    onOpenAppInfo: (InstalledApp) -> Unit = {},
+    onOpenAppInfoByPackage: (String) -> Unit = {},
+    onOpenHomeLauncherSettings: () -> Unit = {},
+    onOpenFallbackLauncher: (InstalledApp) -> Unit = {},
+    onToggleWorkProfilePaused: () -> Unit = {},
+    onSignOutUser: () -> Unit = {},
     onToggleMute: () -> Unit = {},
     onMediaVolumeChange: (Int) -> Unit = {},
     onRingVolumeChange: (Int) -> Unit = {},
@@ -307,8 +323,12 @@ fun Win11SettingsWindow(
     var searchQuery by remember { mutableStateOf("") }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var isRenamingHero by remember { mutableStateOf(false) }
-    var showWallpaperDialog by remember { mutableStateOf(false) }
     var showGitHubRepoDialog by remember { mutableStateOf(false) }
+
+    val goToSubPage: (Win11SettingsSubPage) -> Unit = { subPage ->
+        searchQuery = ""
+        onNavigateSubPage(subPage)
+    }
 
     val wifiSubtitle = when {
         telemetry.wifiDetails.isConnected && !telemetry.wifiDetails.ssid.isNullOrBlank() ->
@@ -334,6 +354,8 @@ fun Win11SettingsWindow(
         telemetry,
         homeLauncherStatus,
         githubUpdateState,
+        installedApps.size,
+        environmentInfo,
         wifiSubtitle,
         btSubtitle,
         updateBadge
@@ -452,7 +474,7 @@ fun Win11SettingsWindow(
                     subtitle = "Volume levels, output, input, sound devices",
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     keywords = "audio speaker volume ringtone media",
-                    onClick = { onNavigateSubPage(Win11SettingsSubPage.SOUND) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.SOUND) }
                 )
             )
             add(
@@ -463,7 +485,7 @@ fun Win11SettingsWindow(
                     subtitle = "Alerts from apps and system, do not disturb",
                     icon = Icons.Rounded.Notifications,
                     keywords = "alerts banners badges app notifications",
-                    onClick = { onNavigateSubPage(Win11SettingsSubPage.NOTIFICATIONS) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.NOTIFICATIONS) }
                 )
             )
             add(
@@ -474,7 +496,7 @@ fun Win11SettingsWindow(
                     subtitle = "Reduce distractions, Do Not Disturb access",
                     icon = Icons.Rounded.CenterFocusStrong,
                     keywords = "dnd do not disturb silent focus",
-                    onClick = { onNavigateSubPage(Win11SettingsSubPage.FOCUS) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.FOCUS) }
                 )
             )
             add(
@@ -485,7 +507,7 @@ fun Win11SettingsWindow(
                     subtitle = "Battery usage (${telemetry.batteryPercent}%), power saver",
                     icon = Icons.Rounded.BatteryChargingFull,
                     keywords = "battery charging power saver usage",
-                    onClick = { onNavigateSubPage(Win11SettingsSubPage.POWER_BATTERY) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.POWER_BATTERY) }
                 )
             )
             add(
@@ -501,7 +523,7 @@ fun Win11SettingsWindow(
                     ),
                     icon = Icons.Rounded.Storage,
                     keywords = "disk space files cleanup memory",
-                    onClick = { onNavigateSubPage(Win11SettingsSubPage.STORAGE) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.STORAGE) }
                 )
             )
             add(
@@ -512,7 +534,7 @@ fun Win11SettingsWindow(
                     subtitle = "Project to wireless displays & shared screens",
                     icon = Icons.Rounded.Cast,
                     keywords = "cast wireless display mirror screen",
-                    onClick = { onNavigateSubPage(Win11SettingsSubPage.NEARBY_CAST) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.NEARBY_CAST) }
                 )
             )
             add(
@@ -523,7 +545,7 @@ fun Win11SettingsWindow(
                     subtitle = "${telemetry.deviceModel}, ${telemetry.androidVersion}",
                     icon = Icons.Rounded.Info,
                     keywords = "device specifications os version build model",
-                    onClick = { onNavigateSubPage(Win11SettingsSubPage.ABOUT) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.ABOUT) }
                 )
             )
 
@@ -536,7 +558,8 @@ fun Win11SettingsWindow(
                     subtitle = "$btSubtitle • Pair headphones, speakers & peripherals",
                     icon = Icons.Rounded.Bluetooth,
                     keywords = "bluetooth audio headphones earbuds pair",
-                    onClick = onOpenBluetoothSettings
+                    badge = if (telemetry.bluetoothDetails.isEnabled) "On" else "Off",
+                    onClick = { goToSubPage(Win11SettingsSubPage.BT_DEVICES) }
                 )
             )
             add(
@@ -547,7 +570,7 @@ fun Win11SettingsWindow(
                     subtitle = "External monitors and Android Cast devices",
                     icon = Icons.Rounded.Devices,
                     keywords = "cast monitor tv screen",
-                    onClick = onOpenCastSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.BT_DISPLAYS) }
                 )
             )
             add(
@@ -558,7 +581,7 @@ fun Win11SettingsWindow(
                     subtitle = "On-screen and physical keyboard settings",
                     icon = Icons.Rounded.Keyboard,
                     keywords = "keyboard mouse ime input typing",
-                    onClick = onOpenInputKeyboardSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.BT_INPUT) }
                 )
             )
             add(
@@ -566,10 +589,10 @@ fun Win11SettingsWindow(
                     id = "bt_system",
                     section = Win11SettingsSection.BLUETOOTH,
                     title = "All device hardware settings",
-                    subtitle = "Open Android system device settings",
+                    subtitle = "Hardware diagnostics & Android device settings",
                     icon = Icons.Rounded.Settings,
                     keywords = "usb nfc hardware peripherals",
-                    onClick = onOpenSystemSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.BT_HARDWARE) }
                 )
             )
 
@@ -582,7 +605,8 @@ fun Win11SettingsWindow(
                     subtitle = "$wifiSubtitle • Manage known networks",
                     icon = Icons.Rounded.Wifi,
                     keywords = "wifi wireless wlan internet ssid",
-                    onClick = onOpenWifiSettings
+                    badge = if (telemetry.wifiDetails.isConnected) "Connected" else null,
+                    onClick = { goToSubPage(Win11SettingsSubPage.NET_WIFI) }
                 )
             )
             add(
@@ -593,7 +617,7 @@ fun Win11SettingsWindow(
                     subtitle = if (telemetry.isCellularConnected) "Mobile data active • SIM & roaming" else "SIM cards, mobile data & roaming",
                     icon = Icons.Rounded.SignalCellularAlt,
                     keywords = "mobile data sim 4g 5g lte carrier",
-                    onClick = onOpenCellularNetworkSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.NET_CELLULAR) }
                 )
             )
             add(
@@ -601,10 +625,11 @@ fun Win11SettingsWindow(
                     id = "net_airplane",
                     section = Win11SettingsSection.NETWORK,
                     title = "Airplane mode",
-                    subtitle = "Stop all wireless communication",
+                    subtitle = if (environmentInfo.isAirplaneModeOn) "On • Wireless radios paused" else "Stop all wireless communication",
                     icon = Icons.Rounded.AirplanemodeActive,
                     keywords = "airplane flight offline radio",
-                    onClick = onOpenAirplaneModeSettings
+                    badge = if (environmentInfo.isAirplaneModeOn) "On" else "Off",
+                    onClick = { goToSubPage(Win11SettingsSubPage.NET_AIRPLANE) }
                 )
             )
             add(
@@ -615,7 +640,7 @@ fun Win11SettingsWindow(
                     subtitle = "Share your cellular connection over Wi-Fi or USB",
                     icon = Icons.Rounded.WifiTethering,
                     keywords = "hotspot tethering share internet",
-                    onClick = onOpenHotspotTetheringSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.NET_HOTSPOT) }
                 )
             )
             add(
@@ -626,7 +651,7 @@ fun Win11SettingsWindow(
                     subtitle = "Add or manage virtual private networks",
                     icon = Icons.Rounded.VpnKey,
                     keywords = "vpn tunnel private network",
-                    onClick = onOpenVpnSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.NET_VPN) }
                 )
             )
 
@@ -636,10 +661,10 @@ fun Win11SettingsWindow(
                     id = "pers_bg_photo",
                     section = Win11SettingsSection.PERSONALIZATION,
                     title = "Background photo",
-                    subtitle = "Choose a custom desktop image from Android Photos",
+                    subtitle = "Choose wallpaper presets or custom image from Android Photos",
                     icon = Icons.Rounded.Wallpaper,
                     keywords = "wallpaper background photo gallery",
-                    onClick = onPickCustomWallpaper
+                    onClick = { goToSubPage(Win11SettingsSubPage.PERS_BACKGROUND) }
                 )
             )
             add(
@@ -650,7 +675,7 @@ fun Win11SettingsWindow(
                     subtitle = "Active: ${preferences.wallpaperOption.displayName}",
                     icon = Icons.Rounded.Palette,
                     keywords = "bloom flow theme preset wallpaper",
-                    onClick = { showWallpaperDialog = true }
+                    onClick = { goToSubPage(Win11SettingsSubPage.PERS_BACKGROUND) }
                 )
             )
             add(
@@ -658,11 +683,11 @@ fun Win11SettingsWindow(
                     id = "pers_colors",
                     section = Win11SettingsSection.PERSONALIZATION,
                     title = "Colors & app mode",
-                    subtitle = if (preferences.isDarkTheme) "Dark mode active (tap to switch to Light)" else "Light mode active (tap to switch to Dark)",
+                    subtitle = if (preferences.isDarkTheme) "Dark mode active • Night light & Mica contrast" else "Light mode active • Night light & Mica contrast",
                     icon = Icons.Rounded.DarkMode,
                     keywords = "dark light mode theme colors accent",
                     badge = if (preferences.isDarkTheme) "Dark" else "Light",
-                    onClick = { onSetDarkTheme(!preferences.isDarkTheme) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.PERS_COLORS) }
                 )
             )
             add(
@@ -729,7 +754,8 @@ fun Win11SettingsWindow(
                     subtitle = "Manage, launch, or pin apps to your desktop",
                     icon = Icons.Rounded.Apps,
                     keywords = "installed apps manager pin launcher",
-                    onClick = onOpenAppManager
+                    badge = "${installedApps.size}",
+                    onClick = { goToSubPage(Win11SettingsSubPage.APPS_INSTALLED) }
                 )
             )
             add(
@@ -740,7 +766,7 @@ fun Win11SettingsWindow(
                     subtitle = "Storage, permissions, force stop & uninstall",
                     icon = Icons.Rounded.Tune,
                     keywords = "uninstall storage permissions cache",
-                    onClick = onOpenAllAppsSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.APPS_ANDROID_SETTINGS) }
                 )
             )
             add(
@@ -752,7 +778,7 @@ fun Win11SettingsWindow(
                     icon = Icons.Rounded.Home,
                     keywords = "home launcher default switch role",
                     badge = if (homeLauncherStatus.isDefaultHome) "Active" else "Preview",
-                    onClick = onRequestSafeHomeSwitch
+                    onClick = { goToSubPage(Win11SettingsSubPage.APPS_DEFAULT_HOME) }
                 )
             )
             add(
@@ -763,7 +789,7 @@ fun Win11SettingsWindow(
                     subtitle = "Browser, phone, SMS & digital assistant apps",
                     icon = Icons.Rounded.Settings,
                     keywords = "default browser assistant sms phone",
-                    onClick = onOpenDefaultAppsSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.APPS_DEFAULT_APPS) }
                 )
             )
 
@@ -773,13 +799,10 @@ fun Win11SettingsWindow(
                     id = "acc_info",
                     section = Win11SettingsSection.ACCOUNTS,
                     title = "Your info",
-                    subtitle = "Signed in as ${preferences.userName} (rename in System)",
+                    subtitle = "Signed in as ${preferences.userName} • Rename, avatar & sign out",
                     icon = Icons.Rounded.AccountCircle,
                     keywords = "profile name rename account",
-                    onClick = {
-                        onSelectSection(Win11SettingsSection.SYSTEM)
-                        isRenamingHero = true
-                    }
+                    onClick = { goToSubPage(Win11SettingsSubPage.ACC_YOUR_INFO) }
                 )
             )
             add(
@@ -787,10 +810,10 @@ fun Win11SettingsWindow(
                     id = "acc_avatar",
                     section = Win11SettingsSection.ACCOUNTS,
                     title = "Account picture",
-                    subtitle = "Choose a profile photo from Android Photos",
+                    subtitle = "Choose or reset profile photo from Android Photos",
                     icon = Icons.Rounded.PhotoCamera,
                     keywords = "avatar photo profile picture",
-                    onClick = onPickUserAvatar
+                    onClick = { goToSubPage(Win11SettingsSubPage.ACC_YOUR_INFO) }
                 )
             )
             if (!preferences.userAvatarUri.isNullOrBlank()) {
@@ -802,7 +825,7 @@ fun Win11SettingsWindow(
                         subtitle = "Restore default Windows profile icon",
                         icon = Icons.Rounded.DeleteOutline,
                         keywords = "remove clear reset avatar",
-                        onClick = onClearUserAvatar
+                        onClick = { goToSubPage(Win11SettingsSubPage.ACC_YOUR_INFO) }
                     )
                 )
             }
@@ -811,10 +834,10 @@ fun Win11SettingsWindow(
                     id = "acc_sync",
                     section = Win11SettingsSection.ACCOUNTS,
                     title = "Email, Google & sync accounts",
-                    subtitle = "Manage Android system accounts and sync",
+                    subtitle = "Work profile & Android system accounts",
                     icon = Icons.Rounded.Sync,
                     keywords = "google email sync accounts work",
-                    onClick = onOpenAndroidAccountsSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.ACC_EMAIL_SYNC) }
                 )
             )
 
@@ -824,10 +847,10 @@ fun Win11SettingsWindow(
                     id = "time_date",
                     section = Win11SettingsSection.TIME_LANGUAGE,
                     title = "Date & time",
-                    subtitle = "Time zone, automatic network time & calendar",
+                    subtitle = "Time zone, 24-hour clock & taskbar seconds",
                     icon = Icons.Rounded.Schedule,
                     keywords = "clock timezone date automatic",
-                    onClick = onOpenDateTimeSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.TIME_DATE) }
                 )
             )
             add(
@@ -835,11 +858,11 @@ fun Win11SettingsWindow(
                     id = "time_24h",
                     section = Win11SettingsSection.TIME_LANGUAGE,
                     title = "Taskbar clock format",
-                    subtitle = if (preferences.use24HourClock) "Using 24-hour format (tap for 12-hour)" else "Using 12-hour format (tap for 24-hour)",
+                    subtitle = if (preferences.use24HourClock) "Using 24-hour format" else "Using 12-hour format",
                     icon = Icons.Rounded.Schedule,
                     keywords = "24 hour 12 hour am pm clock",
                     badge = if (preferences.use24HourClock) "24h" else "12h",
-                    onClick = { onSet24HourClock(!preferences.use24HourClock) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.TIME_DATE) }
                 )
             )
             add(
@@ -851,7 +874,7 @@ fun Win11SettingsWindow(
                     icon = Icons.Rounded.Schedule,
                     keywords = "seconds taskbar clock precision",
                     badge = if (preferences.showSecondsInClock) "On" else "Off",
-                    onClick = { onSetShowSeconds(!preferences.showSecondsInClock) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.TIME_DATE) }
                 )
             )
             add(
@@ -859,10 +882,10 @@ fun Win11SettingsWindow(
                     id = "time_lang",
                     section = Win11SettingsSection.TIME_LANGUAGE,
                     title = "Language & region",
-                    subtitle = "Android display languages and regional formats",
+                    subtitle = "Locale (${Locale.getDefault().displayLanguage}) & regional formats",
                     icon = Icons.Rounded.Language,
                     keywords = "language region locale country",
-                    onClick = onOpenLanguageRegionSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.TIME_LANGUAGE_REGION) }
                 )
             )
             add(
@@ -873,7 +896,7 @@ fun Win11SettingsWindow(
                     subtitle = "Keyboard layouts and input methods",
                     icon = Icons.Rounded.Keyboard,
                     keywords = "keyboard typing spellcheck",
-                    onClick = onOpenInputKeyboardSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.TIME_TYPING) }
                 )
             )
 
@@ -883,10 +906,10 @@ fun Win11SettingsWindow(
                     id = "game_perf",
                     section = Win11SettingsSection.GAMING,
                     title = "Game performance & battery",
-                    subtitle = "Manage unrestricted power for games & apps",
+                    subtitle = "Refresh rate (${telemetry.refreshRateHz} Hz) & unrestricted power",
                     icon = Icons.Rounded.Speed,
                     keywords = "game mode fps performance battery optimization",
-                    onClick = onOpenBatteryOptimizationSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.GAME_MODE) }
                 )
             )
             add(
@@ -897,7 +920,7 @@ fun Win11SettingsWindow(
                     subtitle = "Silence incoming alerts during sessions",
                     icon = Icons.Rounded.CenterFocusStrong,
                     keywords = "do not disturb focus mute alerts",
-                    onClick = onOpenFocusDndSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.GAME_MODE) }
                 )
             )
             add(
@@ -908,10 +931,7 @@ fun Win11SettingsWindow(
                     subtitle = "Configure screen smoothness & brightness",
                     icon = Icons.Rounded.DisplaySettings,
                     keywords = "refresh rate hz screen graphics",
-                    onClick = {
-                        searchQuery = ""
-                        onNavigateSubPage(Win11SettingsSubPage.ADVANCED_DISPLAY)
-                    }
+                    onClick = { goToSubPage(Win11SettingsSubPage.ADVANCED_DISPLAY) }
                 )
             )
             add(
@@ -919,10 +939,10 @@ fun Win11SettingsWindow(
                     id = "game_audio",
                     section = Win11SettingsSection.GAMING,
                     title = "Game audio & volume",
-                    subtitle = "Output devices and spatial audio settings",
+                    subtitle = "Output levels and system sound settings",
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     keywords = "sound audio headphones",
-                    onClick = onOpenSoundSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.GAME_AUDIO) }
                 )
             )
 
@@ -932,10 +952,10 @@ fun Win11SettingsWindow(
                     id = "acc_vision",
                     section = Win11SettingsSection.ACCESSIBILITY,
                     title = "Vision, TalkBack & interaction",
-                    subtitle = "Display size, magnification, high contrast & switch access",
+                    subtitle = "Desktop text/icon size, contrast & Android accessibility",
                     icon = Icons.Rounded.AccessibilityNew,
                     keywords = "accessibility talkback font size contrast zoom",
-                    onClick = onOpenAccessibilitySettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.ACCESS_VISION) }
                 )
             )
             add(
@@ -946,7 +966,7 @@ fun Win11SettingsWindow(
                     subtitle = "System subtitles and caption styling",
                     icon = Icons.Rounded.ClosedCaption,
                     keywords = "captions subtitles hearing audio",
-                    onClick = onOpenCaptioningSettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.ACCESS_CAPTIONS) }
                 )
             )
             add(
@@ -954,13 +974,10 @@ fun Win11SettingsWindow(
                     id = "acc_display",
                     section = Win11SettingsSection.ACCESSIBILITY,
                     title = "Brightness & screen readability",
-                    subtitle = "Adjust screen brightness and night light",
+                    subtitle = "Adjust screen brightness, dark theme and night light",
                     icon = Icons.Rounded.DisplaySettings,
                     keywords = "brightness eye comfort dark theme",
-                    onClick = {
-                        searchQuery = ""
-                        onNavigateSubPage(Win11SettingsSubPage.DISPLAY)
-                    }
+                    onClick = { goToSubPage(Win11SettingsSubPage.ACCESS_VISION) }
                 )
             )
 
@@ -970,10 +987,11 @@ fun Win11SettingsWindow(
                     id = "priv_security",
                     section = Win11SettingsSection.PRIVACY_SECURITY,
                     title = "Device security & screen lock",
-                    subtitle = "PIN, fingerprint, encryption & Play Protect",
+                    subtitle = if (environmentInfo.isDeviceSecure) "Screen lock protected • PIN & biometrics" else "PIN, fingerprint, encryption & Play Protect",
                     icon = Icons.Rounded.Lock,
                     keywords = "security lockscreen pin fingerprint biometrics",
-                    onClick = onOpenSecuritySettings
+                    badge = if (environmentInfo.isDeviceSecure) "Protected" else null,
+                    onClick = { goToSubPage(Win11SettingsSubPage.PRIV_SECURITY) }
                 )
             )
             add(
@@ -981,10 +999,10 @@ fun Win11SettingsWindow(
                     id = "priv_dashboard",
                     section = Win11SettingsSection.PRIVACY_SECURITY,
                     title = "Privacy & app permissions",
-                    subtitle = "Camera, microphone, and data access controls",
+                    subtitle = "Live permission audit for Wi-Fi, Bluetooth, Brightness & Alerts",
                     icon = Icons.Rounded.Security,
                     keywords = "privacy permissions camera mic",
-                    onClick = onOpenPrivacySettings
+                    onClick = { goToSubPage(Win11SettingsSubPage.PRIV_PERMISSIONS) }
                 )
             )
             add(
@@ -992,10 +1010,11 @@ fun Win11SettingsWindow(
                     id = "priv_location",
                     section = Win11SettingsSection.PRIVACY_SECURITY,
                     title = "Location",
-                    subtitle = "GPS and Wi-Fi scanning location access",
+                    subtitle = if (environmentInfo.isLocationEnabled) "Enabled • GPS and Wi-Fi scanning access" else "Disabled • GPS and Wi-Fi scanning access",
                     icon = Icons.Rounded.LocationOn,
                     keywords = "location gps wifi scan",
-                    onClick = onOpenLocationSettings
+                    badge = if (environmentInfo.isLocationEnabled) "On" else "Off",
+                    onClick = { goToSubPage(Win11SettingsSubPage.PRIV_LOCATION) }
                 )
             )
             add(
@@ -1007,7 +1026,7 @@ fun Win11SettingsWindow(
                     icon = Icons.Rounded.Home,
                     keywords = "safe home guard protection",
                     badge = if (preferences.safeHomeGuardEnabled) "On" else "Off",
-                    onClick = { onSetSafeHomeGuard(!preferences.safeHomeGuardEnabled) }
+                    onClick = { goToSubPage(Win11SettingsSubPage.PRIV_SECURITY) }
                 )
             )
 
@@ -1139,7 +1158,6 @@ fun Win11SettingsWindow(
             }
 
             if (!isSearching &&
-                activeSection == Win11SettingsSection.SYSTEM &&
                 (activeSubPage == Win11SettingsSubPage.DISPLAY ||
                     activeSubPage == Win11SettingsSubPage.ADVANCED_DISPLAY ||
                     activeSubPage == Win11SettingsSubPage.GRAPHICS)
@@ -1168,8 +1186,13 @@ fun Win11SettingsWindow(
                         .fillMaxHeight()
                 )
             } else if (!isSearching &&
-                activeSection == Win11SettingsSection.SYSTEM &&
-                activeSubPage != Win11SettingsSubPage.NONE
+                (activeSubPage == Win11SettingsSubPage.SOUND ||
+                    activeSubPage == Win11SettingsSubPage.NOTIFICATIONS ||
+                    activeSubPage == Win11SettingsSubPage.FOCUS ||
+                    activeSubPage == Win11SettingsSubPage.POWER_BATTERY ||
+                    activeSubPage == Win11SettingsSubPage.STORAGE ||
+                    activeSubPage == Win11SettingsSubPage.NEARBY_CAST ||
+                    activeSubPage == Win11SettingsSubPage.ABOUT)
             ) {
                 Win11SystemSubPages(
                     subPage = activeSubPage,
@@ -1194,6 +1217,114 @@ fun Win11SettingsWindow(
                     onToggleWifiOrPanel = onToggleWifiOrPanel,
                     onSetUserName = onSetUserName,
                     onShowMessage = onShowMessage,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            } else if (!isSearching &&
+                (activeSubPage == Win11SettingsSubPage.APPS_INSTALLED ||
+                    activeSubPage == Win11SettingsSubPage.APPS_ANDROID_SETTINGS ||
+                    activeSubPage == Win11SettingsSubPage.APPS_DEFAULT_HOME ||
+                    activeSubPage == Win11SettingsSubPage.APPS_DEFAULT_APPS)
+            ) {
+                Win11AppsSubPages(
+                    subPage = activeSubPage,
+                    isWide = isWide,
+                    preferences = preferences,
+                    installedApps = installedApps,
+                    workProfileStatus = workProfileStatus,
+                    homeLauncherStatus = homeLauncherStatus,
+                    environmentInfo = environmentInfo,
+                    onToggleDrawer = { isDrawerOpen = !isDrawerOpen },
+                    onNavigateSubPage = onNavigateSubPage,
+                    onLaunchApp = onLaunchApp,
+                    onToggleDesktopApp = onToggleDesktopApp,
+                    onTogglePinStart = onTogglePinStart,
+                    onTogglePinTaskbar = onTogglePinTaskbar,
+                    onOpenAppInfo = onOpenAppInfo,
+                    onOpenAppInfoByPackage = onOpenAppInfoByPackage,
+                    onOpenAllAppsSettings = onOpenAllAppsSettings,
+                    onRequestSafeHomeSwitch = onRequestSafeHomeSwitch,
+                    onSetSafeHomeGuard = onSetSafeHomeGuard,
+                    onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
+                    onOpenFallbackLauncher = onOpenFallbackLauncher,
+                    onOpenDefaultAppsSettings = onOpenDefaultAppsSettings,
+                    onToggleWorkProfilePaused = onToggleWorkProfilePaused,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            } else if (!isSearching &&
+                (activeSubPage == Win11SettingsSubPage.BT_DEVICES ||
+                    activeSubPage == Win11SettingsSubPage.BT_DISPLAYS ||
+                    activeSubPage == Win11SettingsSubPage.BT_INPUT ||
+                    activeSubPage == Win11SettingsSubPage.BT_HARDWARE ||
+                    activeSubPage == Win11SettingsSubPage.NET_WIFI ||
+                    activeSubPage == Win11SettingsSubPage.NET_CELLULAR ||
+                    activeSubPage == Win11SettingsSubPage.NET_AIRPLANE ||
+                    activeSubPage == Win11SettingsSubPage.NET_HOTSPOT ||
+                    activeSubPage == Win11SettingsSubPage.NET_VPN)
+            ) {
+                Win11ConnectivitySubPages(
+                    subPage = activeSubPage,
+                    isWide = isWide,
+                    telemetry = telemetry,
+                    environmentInfo = environmentInfo,
+                    onToggleDrawer = { isDrawerOpen = !isDrawerOpen },
+                    onNavigateSubPage = onNavigateSubPage,
+                    onOpenBluetoothSettings = onOpenBluetoothSettings,
+                    onOpenCastSettings = onOpenCastSettings,
+                    onOpenInputKeyboardSettings = onOpenInputKeyboardSettings,
+                    onOpenSystemSettings = onOpenSystemSettings,
+                    onToggleWifiOrPanel = onToggleWifiOrPanel,
+                    onOpenWifiSettings = onOpenWifiSettings,
+                    onOpenCellularNetworkSettings = onOpenCellularNetworkSettings,
+                    onOpenAirplaneModeSettings = onOpenAirplaneModeSettings,
+                    onOpenHotspotTetheringSettings = onOpenHotspotTetheringSettings,
+                    onOpenVpnSettings = onOpenVpnSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            } else if (!isSearching && activeSubPage != Win11SettingsSubPage.NONE) {
+                Win11OtherSettingsSubPages(
+                    subPage = activeSubPage,
+                    isWide = isWide,
+                    preferences = preferences,
+                    telemetry = telemetry,
+                    workProfileStatus = workProfileStatus,
+                    environmentInfo = environmentInfo,
+                    currentTimeMillis = currentTimeMillis,
+                    onToggleDrawer = { isDrawerOpen = !isDrawerOpen },
+                    onNavigateSubPage = onNavigateSubPage,
+                    onSelectWallpaper = onSelectWallpaper,
+                    onPickCustomWallpaper = onPickCustomWallpaper,
+                    onSetDarkTheme = onSetDarkTheme,
+                    onSetNightLightEnabled = onSetNightLightEnabled,
+                    onSetNightLightWarmth = onSetNightLightWarmth,
+                    onSetUserName = onSetUserName,
+                    onPickUserAvatar = onPickUserAvatar,
+                    onClearUserAvatar = onClearUserAvatar,
+                    onSignOutUser = onSignOutUser,
+                    onToggleWorkProfilePaused = onToggleWorkProfilePaused,
+                    onOpenAndroidAccountsSettings = onOpenAndroidAccountsSettings,
+                    onSet24HourClock = onSet24HourClock,
+                    onSetShowSeconds = onSetShowSeconds,
+                    onOpenDateTimeSettings = onOpenDateTimeSettings,
+                    onOpenLanguageRegionSettings = onOpenLanguageRegionSettings,
+                    onOpenInputKeyboardSettings = onOpenInputKeyboardSettings,
+                    onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                    onOpenFocusDndSettings = onOpenFocusDndSettings,
+                    onToggleMute = onToggleMute,
+                    onMediaVolumeChange = onMediaVolumeChange,
+                    onOpenSoundSettings = onOpenSoundSettings,
+                    onSetDesktopIconSize = onSetDesktopIconSize,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenCaptioningSettings = onOpenCaptioningSettings,
+                    onSetSafeHomeGuard = onSetSafeHomeGuard,
+                    onOpenSecuritySettings = onOpenSecuritySettings,
+                    onOpenPrivacySettings = onOpenPrivacySettings,
+                    onOpenLocationSettings = onOpenLocationSettings,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -1281,21 +1412,6 @@ fun Win11SettingsWindow(
                 )
             }
         }
-    }
-
-    if (showWallpaperDialog) {
-        Win11WallpaperPresetsDialog(
-            selected = preferences.wallpaperOption,
-            onSelect = {
-                onSelectWallpaper(it)
-                showWallpaperDialog = false
-            },
-            onPickCustom = {
-                showWallpaperDialog = false
-                onPickCustomWallpaper()
-            },
-            onDismiss = { showWallpaperDialog = false }
-        )
     }
 
     if (showGitHubRepoDialog) {
@@ -1947,87 +2063,6 @@ private fun Win11SettingRowCard(
             tint = winColors.textSecondary,
             modifier = Modifier.size(18.dp)
         )
-    }
-}
-
-@Composable
-private fun Win11WallpaperPresetsDialog(
-    selected: WallpaperOption,
-    onSelect: (WallpaperOption) -> Unit,
-    onPickCustom: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val winColors = LocalWin11Colors.current
-    val presets = listOf(
-        Triple(WallpaperOption.BLOOM_DARK, "Bloom Dark", R.drawable.img_win11_bloom_dark),
-        Triple(WallpaperOption.BLOOM_LIGHT, "Bloom Light", R.drawable.img_win11_bloom_light),
-        Triple(WallpaperOption.CAPTURED_FLOW, "Captured Flow", R.drawable.img_win11_captured_flow)
-    )
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = winColors.micaSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, winColors.border, RoundedCornerShape(12.dp))
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Choose Windows wallpaper",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = winColors.textPrimary
-                )
-                HorizontalDivider(color = winColors.subtleBorder)
-                presets.forEach { (option, title, resId) ->
-                    val isSelected = selected == option
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(winColors.cardSurface)
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) winColors.accent else winColors.subtleBorder,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable { onSelect(option) }
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(id = resId),
-                            contentDescription = title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(width = 64.dp, height = 40.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                        )
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = winColors.textPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(onClick = onPickCustom) {
-                        Text("Pick from Photos", color = winColors.accent)
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text("Close", color = winColors.textSecondary)
-                    }
-                }
-            }
-        }
     }
 }
 

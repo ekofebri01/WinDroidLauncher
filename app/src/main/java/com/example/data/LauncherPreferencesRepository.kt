@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.DesktopGridCell
 import com.example.model.DesktopIconSize
 import com.example.model.DesktopPage
 import com.example.model.DesktopWidget
@@ -82,6 +83,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DESKTOP_PAGES = stringPreferencesKey("desktop_pages")
         val ACTIVE_DESKTOP_PAGE = intPreferencesKey("active_desktop_page")
         val DESKTOP_SHORTCUT_PAGES = stringPreferencesKey("desktop_shortcut_pages")
+        val DESKTOP_SHORTCUT_POSITIONS = stringPreferencesKey("desktop_shortcut_positions")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val UPDATE_ALERTS_ENABLED = booleanPreferencesKey("update_alerts_enabled")
         val FOCUS_HIDE_NOTIFICATION_DOT = booleanPreferencesKey("focus_hide_notification_dot")
@@ -159,6 +161,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             activeDesktopPage = (prefs[Keys.ACTIVE_DESKTOP_PAGE] ?: 0)
                 .coerceIn(0, (decodePages(prefs[Keys.DESKTOP_PAGES]).size - 1).coerceAtLeast(0)),
             desktopShortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES]),
+            desktopShortcutPositions = decodeShortcutPositions(prefs[Keys.DESKTOP_SHORTCUT_POSITIONS]),
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
             updateAlertsEnabled = prefs[Keys.UPDATE_ALERTS_ENABLED] ?: true,
             focusHideNotificationDot = prefs[Keys.FOCUS_HIDE_NOTIFICATION_DOT] ?: true,
@@ -215,6 +218,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.DESKTOP_GRID_ROWS] = 0
             prefs[Keys.DESKTOP_SCALE] = 1.0f
             prefs[Keys.HIDDEN_DEFAULT_SHORTCUTS] = emptySet()
+            prefs.remove(Keys.DESKTOP_SHORTCUT_POSITIONS)
         }
     }
 
@@ -223,6 +227,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.DESKTOP_PAGES)
             prefs[Keys.ACTIVE_DESKTOP_PAGE] = 0
             prefs.remove(Keys.DESKTOP_SHORTCUT_PAGES)
+            prefs.remove(Keys.DESKTOP_SHORTCUT_POSITIONS)
         }
     }
 
@@ -288,7 +293,9 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.DESKTOP_PAGES] = encodePages(current)
 
             // Migrate shortcuts from removed page to Desktop 1 (index 0) and shift later pages down
-            val shortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES])
+            val rawShortcutPages = decodeShortcutPages(prefs[Keys.DESKTOP_SHORTCUT_PAGES])
+            val migratedIds = rawShortcutPages.filterValues { it == index }.keys
+            val shortcutPages = rawShortcutPages
                 .mapValues { (_, page) ->
                     when {
                         page == index -> 0
@@ -297,6 +304,14 @@ class LauncherPreferencesRepository(private val context: Context) {
                     }
                 }
             prefs[Keys.DESKTOP_SHORTCUT_PAGES] = encodeShortcutPages(shortcutPages)
+
+            // Drop saved grid cells for migrated shortcuts so they don't overlap existing Desktop 1 icons
+            if (migratedIds.isNotEmpty()) {
+                val positions = decodeShortcutPositions(prefs[Keys.DESKTOP_SHORTCUT_POSITIONS]).toMutableMap()
+                migratedIds.forEach { positions.remove(it) }
+                if (positions.isEmpty()) prefs.remove(Keys.DESKTOP_SHORTCUT_POSITIONS)
+                else prefs[Keys.DESKTOP_SHORTCUT_POSITIONS] = encodeShortcutPositions(positions)
+            }
 
             // Migrate widgets from removed page to Desktop 1 (index 0) and shift later pages down
             val updatedWidgets = decodeWidgets(prefs[Keys.DESKTOP_WIDGETS]).map { widget ->
@@ -329,6 +344,39 @@ class LauncherPreferencesRepository(private val context: Context) {
                 map[shortcutId] = clamped
             }
             prefs[Keys.DESKTOP_SHORTCUT_PAGES] = encodeShortcutPages(map)
+
+            // Clear old grid cell so the shortcut auto-places into the first free slot on target page
+            val positions = decodeShortcutPositions(prefs[Keys.DESKTOP_SHORTCUT_POSITIONS]).toMutableMap()
+            if (positions.remove(shortcutId) != null) {
+                if (positions.isEmpty()) prefs.remove(Keys.DESKTOP_SHORTCUT_POSITIONS)
+                else prefs[Keys.DESKTOP_SHORTCUT_POSITIONS] = encodeShortcutPositions(positions)
+            }
+        }
+    }
+
+    suspend fun updateShortcutGridPositions(
+        updates: Map<String, DesktopGridCell>,
+        disableAlphabeticalSort: Boolean = true
+    ) {
+        if (updates.isEmpty()) return
+        context.launcherDataStore.edit { prefs ->
+            val positions = decodeShortcutPositions(prefs[Keys.DESKTOP_SHORTCUT_POSITIONS]).toMutableMap()
+            updates.forEach { (id, cell) ->
+                positions[id] = DesktopGridCell(
+                    col = cell.col.coerceAtLeast(0),
+                    row = cell.row.coerceAtLeast(0)
+                )
+            }
+            prefs[Keys.DESKTOP_SHORTCUT_POSITIONS] = encodeShortcutPositions(positions)
+            if (disableAlphabeticalSort) {
+                prefs[Keys.SORT_ALPHABETICALLY] = false
+            }
+        }
+    }
+
+    suspend fun clearShortcutGridPositions() {
+        context.launcherDataStore.edit { prefs ->
+            prefs.remove(Keys.DESKTOP_SHORTCUT_POSITIONS)
         }
     }
 
@@ -495,7 +543,12 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSortAlphabetically(sort: Boolean) {
-        context.launcherDataStore.edit { it[Keys.SORT_ALPHABETICALLY] = sort }
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.SORT_ALPHABETICALLY] = sort
+            if (sort) {
+                prefs.remove(Keys.DESKTOP_SHORTCUT_POSITIONS)
+            }
+        }
     }
 
     suspend fun setSafeHomeGuard(enabled: Boolean) {
@@ -755,6 +808,38 @@ class LauncherPreferencesRepository(private val context: Context) {
         val obj = JSONObject()
         map.forEach { (id, page) ->
             if (page > 0) obj.put(id, page)
+        }
+        return obj.toString()
+    }
+
+    private fun decodeShortcutPositions(raw: String?): Map<String, DesktopGridCell> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val pair = obj.optString(key, "").split(",")
+                    if (pair.size == 2) {
+                        val col = pair[0].toIntOrNull()
+                        val row = pair[1].toIntOrNull()
+                        if (col != null && row != null && col >= 0 && row >= 0) {
+                            put(key, DesktopGridCell(col = col, row = row))
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeShortcutPositions(map: Map<String, DesktopGridCell>): String {
+        if (map.isEmpty()) return ""
+        val obj = JSONObject()
+        map.forEach { (id, cell) ->
+            if (cell.col >= 0 && cell.row >= 0) {
+                obj.put(id, "${cell.col},${cell.row}")
+            }
         }
         return obj.toString()
     }

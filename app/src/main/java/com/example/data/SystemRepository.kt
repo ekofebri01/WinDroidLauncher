@@ -3,6 +3,7 @@ package com.example.data
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.bluetooth.BluetoothAdapter
@@ -42,16 +43,21 @@ import android.os.Process
 import android.os.StatFs
 import android.os.UserHandle
 import android.os.UserManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Display
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import com.example.model.BluetoothDetails
 import com.example.model.BluetoothDeviceItem
+import com.example.model.DefaultAppEntry
 import com.example.model.HomeLauncherStatus
 import com.example.model.InstalledApp
+import com.example.model.PermissionAuditEntry
 import com.example.model.RingerModeOption
+import com.example.model.SettingsEnvironmentInfo
 import com.example.model.SystemTelemetry
 import com.example.model.WifiConnectionDetails
 import com.example.model.WifiNetworkItem
@@ -1417,6 +1423,147 @@ class SystemRepository(private val context: Context) {
                 context.startActivity(fallback)
             }
         }
+    }
+
+    fun readDefaultAppsSummary(): List<DefaultAppEntry> {
+        val queries = listOf(
+            Triple(
+                "browser",
+                "Web browser",
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+            ),
+            Triple("phone", "Phone app", Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))),
+            Triple("sms", "SMS & messaging", Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))),
+            Triple("email", "Email", Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))),
+            Triple("camera", "Camera", Intent(MediaStore.ACTION_IMAGE_CAPTURE)),
+            Triple("assistant", "Digital assistant", Intent(Intent.ACTION_ASSIST))
+        )
+        val entries = queries.map { (id, title, intent) ->
+            val resolved = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.resolveActivity(
+                        intent,
+                        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                }
+            }.getOrNull()
+            val pkg = resolved?.activityInfo?.packageName
+            val isUnset = pkg == null || pkg == "android" || pkg == "com.android.settings" ||
+                pkg == "com.android.internal.app"
+            val label = if (isUnset) {
+                "Not set (Ask / Picker)"
+            } else {
+                resolved?.loadLabel(packageManager)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+            }
+            DefaultAppEntry(
+                categoryId = id,
+                categoryTitle = title,
+                appLabel = label,
+                packageName = if (isUnset) null else pkg,
+                isConfigured = !isUnset
+            )
+        }
+        val homeStatus = readHomeLauncherStatus()
+        val homeEntry = DefaultAppEntry(
+            categoryId = "home",
+            categoryTitle = "Home app",
+            appLabel = homeStatus.currentDefaultHomeLabel,
+            packageName = homeStatus.currentDefaultHomePackage,
+            isConfigured = homeStatus.currentDefaultHomePackage != null &&
+                homeStatus.currentDefaultHomePackage != "android" &&
+                homeStatus.currentDefaultHomePackage != "com.android.settings"
+        )
+        return entries + homeEntry
+    }
+
+    fun readPermissionAudit(): List<PermissionAuditEntry> {
+        val locGranted = hasLocationPermission()
+        val writeGranted = runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+        val btConnectGranted = hasBluetoothConnectPermission()
+        val btScanGranted = hasBluetoothScanPermission()
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val dndGranted = runCatching { nm?.isNotificationPolicyAccessGranted == true }.getOrDefault(false)
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            runCatching { nm?.areNotificationsEnabled() ?: true }.getOrDefault(true)
+        }
+
+        return listOf(
+            PermissionAuditEntry(
+                id = "wifi_location",
+                title = "Location (Wi-Fi & SSID scan)",
+                description = "Required by Android to read nearby Wi-Fi networks and current SSID",
+                isGranted = locGranted,
+                statusLabel = if (locGranted) "Allowed" else "Not granted"
+            ),
+            PermissionAuditEntry(
+                id = "write_settings",
+                title = "Modify system settings",
+                description = "Allows changing screen brightness directly from Display & Quick Settings",
+                isGranted = writeGranted,
+                statusLabel = if (writeGranted) "Allowed" else "Needs approval"
+            ),
+            PermissionAuditEntry(
+                id = "bluetooth_connect",
+                title = "Nearby Bluetooth devices",
+                description = "Shows paired audio devices, keyboards, and wireless adapters",
+                isGranted = btConnectGranted && btScanGranted,
+                statusLabel = if (btConnectGranted && btScanGranted) "Allowed" else "Restricted"
+            ),
+            PermissionAuditEntry(
+                id = "dnd_access",
+                title = "Do Not Disturb policy",
+                description = "Allows Silent / Focus ringer controls from Sound & Focus pages",
+                isGranted = dndGranted,
+                statusLabel = if (dndGranted) "Allowed" else "Optional"
+            ),
+            PermissionAuditEntry(
+                id = "notifications",
+                title = "Launcher notifications",
+                description = "Enables in-launcher update alerts and notification indicators",
+                isGranted = notifGranted,
+                statusLabel = if (notifGranted) "Allowed" else "Blocked"
+            )
+        )
+    }
+
+    fun readEnabledInputMethods(): List<String> {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            ?: return emptyList()
+        return runCatching {
+            imm.enabledInputMethodList.mapNotNull { info ->
+                info.loadLabel(packageManager)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            }.distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    fun isAirplaneModeEnabled(): Boolean {
+        return runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+        }.getOrDefault(false)
+    }
+
+    fun isDeviceLockSecure(): Boolean {
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return runCatching { km.isDeviceSecure }.getOrDefault(false)
+    }
+
+    fun readSettingsEnvironmentInfo(): SettingsEnvironmentInfo {
+        return SettingsEnvironmentInfo(
+            defaultApps = readDefaultAppsSummary(),
+            permissionAudit = readPermissionAudit(),
+            enabledInputMethods = readEnabledInputMethods(),
+            isLocationEnabled = isLocationEnabled(),
+            isAirplaneModeOn = isAirplaneModeEnabled(),
+            isDeviceSecure = isDeviceLockSecure()
+        )
     }
 
     private fun drawableToImageBitmap(drawable: Drawable): ImageBitmap {

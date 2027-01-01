@@ -74,7 +74,6 @@ import com.example.model.StartupStage
 import com.example.model.WallpaperOption
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
-import com.example.ui.components.AppManagerWindowContent
 import com.example.ui.components.SafeHomeChooserDialog
 import com.example.ui.components.ThisPcWindowContent
 import com.example.ui.components.UserFilesWindowContent
@@ -632,6 +631,7 @@ private fun Win11DesktopRoot(
                     ) {
                         Win11DesktopGrid(
                             shortcuts = pageShortcuts,
+                            savedPositions = prefs.desktopShortcutPositions,
                             iconSize = prefs.desktopIconSize,
                             gridColumns = prefs.desktopGridColumns,
                             gridRows = prefs.desktopGridRows,
@@ -640,7 +640,14 @@ private fun Win11DesktopRoot(
                             onDesktopTap = { viewModel.closeAllPanels() },
                             onDesktopLongPress = { viewModel.showDesktopBackgroundMenu() },
                             onShortcutTap = { handleOpenShortcut(it) },
-                            onShortcutLongPress = { viewModel.showShortcutContextMenu(it) }
+                            onShortcutLongPress = { viewModel.showShortcutContextMenu(it) },
+                            onMoveShortcutToCell = { shortcutId, targetCell, resolvedPositions ->
+                                viewModel.moveShortcutToGridCell(
+                                    shortcutId = shortcutId,
+                                    targetCell = targetCell,
+                                    currentResolvedPositions = resolvedPositions
+                                )
+                            }
                         )
 
                         Win11DesktopWidgetsLayer(
@@ -745,7 +752,12 @@ private fun Win11DesktopRoot(
                                 onRestoreSelected = { explorerViewModel.restoreSelectedFromTrash() },
                                 onEmptyTrash = { explorerViewModel.emptyRecycleBin() },
                                 onShareItem = { explorerViewModel.shareItem(it) },
-                                onOpenAppManager = { viewModel.openWindow(DesktopWindowType.RECYCLE_BIN_APPS) },
+                                onOpenAppManager = {
+                                    viewModel.openSettingsWindow(
+                                        section = Win11SettingsSection.APPS,
+                                        subPage = Win11SettingsSubPage.APPS_INSTALLED
+                                    )
+                                },
                                 onOpenSystemStorage = { viewModel.openStorageSettings() },
                                 onSavePreviewText = { explorerViewModel.savePreviewText(it) },
                                 onOpenPreviewExternally = { explorerViewModel.openExternally(it) },
@@ -781,6 +793,10 @@ private fun Win11DesktopRoot(
                                 telemetry = state.telemetry,
                                 homeLauncherStatus = state.homeLauncherStatus,
                                 githubUpdateState = state.githubUpdateState,
+                                installedApps = state.installedApps,
+                                workProfileStatus = state.workProfileStatus,
+                                environmentInfo = state.settingsEnvironmentInfo,
+                                currentTimeMillis = state.currentTimeMillis,
                                 onSelectSection = { viewModel.selectSettingsSection(it) },
                                 onNavigateSubPage = { viewModel.navigateToSettingsSubPage(it) },
                                 onBrightnessChange = onBrightnessChange,
@@ -801,7 +817,6 @@ private fun Win11DesktopRoot(
                                 onOpenWidgetPicker = { viewModel.openWidgetPicker() },
                                 onOpenDesktopLayout = { viewModel.openDesktopLayoutDialog() },
                                 onRestoreDefaults = { viewModel.restoreDefaultShortcuts() },
-                                onOpenAppManager = { viewModel.openWindow(DesktopWindowType.RECYCLE_BIN_APPS) },
                                 onRequestSafeHomeSwitch = {
                                     if (prefs.safeHomeGuardEnabled) {
                                         viewModel.requestSafeHomeSwitch()
@@ -845,6 +860,16 @@ private fun Win11DesktopRoot(
                                 onOpenLocationSettings = { viewModel.openLocationSettings() },
                                 onOpenSystemUpdateSettings = { viewModel.openSystemUpdateSettings() },
                                 onOpenSystemSettings = { viewModel.openSystemSettings() },
+                                onLaunchApp = { viewModel.launchApp(it) },
+                                onToggleDesktopApp = { viewModel.toggleDesktopApp(it) },
+                                onTogglePinStart = { viewModel.togglePinToStart(it) },
+                                onTogglePinTaskbar = { viewModel.togglePinToTaskbar(it) },
+                                onOpenAppInfo = { viewModel.openAppInfo(it) },
+                                onOpenAppInfoByPackage = { viewModel.openAppInfoByPackage(it) },
+                                onOpenHomeLauncherSettings = { viewModel.openHomeLauncherSettings() },
+                                onOpenFallbackLauncher = { viewModel.launchFallbackHomeLauncher(it) },
+                                onToggleWorkProfilePaused = { viewModel.toggleWorkProfilePaused() },
+                                onSignOutUser = { viewModel.signOutUser() },
                                 onToggleMute = { viewModel.toggleMute() },
                                 onMediaVolumeChange = { viewModel.setMediaVolume(it) },
                                 onRingVolumeChange = { viewModel.setRingVolume(it) },
@@ -886,13 +911,6 @@ private fun Win11DesktopRoot(
                                 onSetShowSeconds = { viewModel.setShowSecondsInClock(it) },
                                 onSetShowDesktopButton = { viewModel.setShowDesktopButtonInTaskbar(it) },
                                 onResetTaskbarDefaults = { viewModel.resetTaskbarSettingsToDefault() }
-                            )
-                            DesktopWindowType.RECYCLE_BIN_APPS -> AppManagerWindowContent(
-                                apps = state.installedApps,
-                                desktopPackages = prefs.desktopAppPackages,
-                                onLaunchApp = { viewModel.launchApp(it) },
-                                onToggleDesktop = { viewModel.toggleDesktopApp(it) },
-                                onOpenAppInfo = { viewModel.openAppInfo(it) }
                             )
                         }
                     }

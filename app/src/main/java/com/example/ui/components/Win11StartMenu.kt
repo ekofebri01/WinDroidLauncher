@@ -457,7 +457,6 @@ private fun PinnedAndRecommendedPane(
             add(StartPinnedEntry.BuiltIn("builtin_explorer", "File Explorer", DesktopWindowType.FILE_EXPLORER))
             add(StartPinnedEntry.BuiltIn("builtin_thispc", "This PC", DesktopWindowType.THIS_PC))
             add(StartPinnedEntry.BuiltIn("builtin_settings", "Settings", DesktopWindowType.SETTINGS_PERSONALIZE))
-            add(StartPinnedEntry.BuiltIn("builtin_apps", "Apps", DesktopWindowType.RECYCLE_BIN_APPS))
             pinnedApps.forEach { app ->
                 add(StartPinnedEntry.UserApp("app_${app.appKey}_${app.activityName}", app.label, app))
             }

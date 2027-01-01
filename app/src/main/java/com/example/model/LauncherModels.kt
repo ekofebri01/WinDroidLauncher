@@ -54,6 +54,12 @@ data class DesktopPage(
 )
 
 @Immutable
+data class DesktopGridCell(
+    val col: Int,
+    val row: Int
+)
+
+@Immutable
 data class DesktopWidget(
     val appWidgetId: Int,
     val providerPackage: String,
@@ -144,8 +150,7 @@ enum class DesktopWindowType(val defaultTitle: String) {
     THIS_PC("This PC"),
     USER_FILES("User Files"),
     SETTINGS_PERSONALIZE("Settings"),
-    TASKBAR_PANEL_SETTINGS("Taskbar & Panel Settings"),
-    RECYCLE_BIN_APPS("Installed Apps Manager")
+    TASKBAR_PANEL_SETTINGS("Taskbar & Panel Settings")
 }
 
 enum class Win11SettingsSection(val label: String) {
@@ -173,7 +178,84 @@ enum class Win11SettingsSubPage {
     POWER_BATTERY,
     STORAGE,
     NEARBY_CAST,
-    ABOUT
+    ABOUT,
+    BT_DEVICES,
+    BT_DISPLAYS,
+    BT_INPUT,
+    BT_HARDWARE,
+    NET_WIFI,
+    NET_CELLULAR,
+    NET_AIRPLANE,
+    NET_HOTSPOT,
+    NET_VPN,
+    PERS_BACKGROUND,
+    PERS_COLORS,
+    APPS_INSTALLED,
+    APPS_ANDROID_SETTINGS,
+    APPS_DEFAULT_HOME,
+    APPS_DEFAULT_APPS,
+    ACC_YOUR_INFO,
+    ACC_EMAIL_SYNC,
+    TIME_DATE,
+    TIME_LANGUAGE_REGION,
+    TIME_TYPING,
+    GAME_MODE,
+    GAME_AUDIO,
+    ACCESS_VISION,
+    ACCESS_CAPTIONS,
+    PRIV_SECURITY,
+    PRIV_PERMISSIONS,
+    PRIV_LOCATION
+}
+
+fun Win11SettingsSubPage.parentSection(): Win11SettingsSection? = when (this) {
+    Win11SettingsSubPage.NONE -> null
+    Win11SettingsSubPage.DISPLAY,
+    Win11SettingsSubPage.ADVANCED_DISPLAY,
+    Win11SettingsSubPage.GRAPHICS,
+    Win11SettingsSubPage.SOUND,
+    Win11SettingsSubPage.NOTIFICATIONS,
+    Win11SettingsSubPage.FOCUS,
+    Win11SettingsSubPage.POWER_BATTERY,
+    Win11SettingsSubPage.STORAGE,
+    Win11SettingsSubPage.NEARBY_CAST,
+    Win11SettingsSubPage.ABOUT -> Win11SettingsSection.SYSTEM
+
+    Win11SettingsSubPage.BT_DEVICES,
+    Win11SettingsSubPage.BT_DISPLAYS,
+    Win11SettingsSubPage.BT_INPUT,
+    Win11SettingsSubPage.BT_HARDWARE -> Win11SettingsSection.BLUETOOTH
+
+    Win11SettingsSubPage.NET_WIFI,
+    Win11SettingsSubPage.NET_CELLULAR,
+    Win11SettingsSubPage.NET_AIRPLANE,
+    Win11SettingsSubPage.NET_HOTSPOT,
+    Win11SettingsSubPage.NET_VPN -> Win11SettingsSection.NETWORK
+
+    Win11SettingsSubPage.PERS_BACKGROUND,
+    Win11SettingsSubPage.PERS_COLORS -> Win11SettingsSection.PERSONALIZATION
+
+    Win11SettingsSubPage.APPS_INSTALLED,
+    Win11SettingsSubPage.APPS_ANDROID_SETTINGS,
+    Win11SettingsSubPage.APPS_DEFAULT_HOME,
+    Win11SettingsSubPage.APPS_DEFAULT_APPS -> Win11SettingsSection.APPS
+
+    Win11SettingsSubPage.ACC_YOUR_INFO,
+    Win11SettingsSubPage.ACC_EMAIL_SYNC -> Win11SettingsSection.ACCOUNTS
+
+    Win11SettingsSubPage.TIME_DATE,
+    Win11SettingsSubPage.TIME_LANGUAGE_REGION,
+    Win11SettingsSubPage.TIME_TYPING -> Win11SettingsSection.TIME_LANGUAGE
+
+    Win11SettingsSubPage.GAME_MODE,
+    Win11SettingsSubPage.GAME_AUDIO -> Win11SettingsSection.GAMING
+
+    Win11SettingsSubPage.ACCESS_VISION,
+    Win11SettingsSubPage.ACCESS_CAPTIONS -> Win11SettingsSection.ACCESSIBILITY
+
+    Win11SettingsSubPage.PRIV_SECURITY,
+    Win11SettingsSubPage.PRIV_PERMISSIONS,
+    Win11SettingsSubPage.PRIV_LOCATION -> Win11SettingsSection.PRIVACY_SECURITY
 }
 
 enum class NearbySharingMode(val label: String) {
@@ -353,6 +435,7 @@ data class LauncherPreferences(
     val desktopPages: List<DesktopPage> = listOf(DesktopPage(id = "desktop_1", title = "Desktop 1")),
     val activeDesktopPage: Int = 0,
     val desktopShortcutPages: Map<String, Int> = emptyMap(),
+    val desktopShortcutPositions: Map<String, DesktopGridCell> = emptyMap(),
     val notificationsEnabled: Boolean = true,
     val updateAlertsEnabled: Boolean = true,
     val focusHideNotificationDot: Boolean = true,
@@ -414,4 +497,32 @@ data class ContextMenuRequest(
     val shortcut: DesktopShortcut? = null,
     val app: InstalledApp? = null,
     val isDesktopBackground: Boolean = false
+)
+
+@Immutable
+data class DefaultAppEntry(
+    val categoryId: String,
+    val categoryTitle: String,
+    val appLabel: String,
+    val packageName: String?,
+    val isConfigured: Boolean
+)
+
+@Immutable
+data class PermissionAuditEntry(
+    val id: String,
+    val title: String,
+    val description: String,
+    val isGranted: Boolean,
+    val statusLabel: String
+)
+
+@Immutable
+data class SettingsEnvironmentInfo(
+    val defaultApps: List<DefaultAppEntry> = emptyList(),
+    val permissionAudit: List<PermissionAuditEntry> = emptyList(),
+    val enabledInputMethods: List<String> = emptyList(),
+    val isLocationEnabled: Boolean = false,
+    val isAirplaneModeOn: Boolean = false,
+    val isDeviceSecure: Boolean = false
 )

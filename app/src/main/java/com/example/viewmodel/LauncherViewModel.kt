@@ -14,6 +14,7 @@ import com.example.model.ActivePanel
 import com.example.model.AppWidgetItem
 import com.example.model.BluetoothScanState
 import com.example.model.ContextMenuRequest
+import com.example.model.DesktopGridCell
 import com.example.model.DesktopIconSize
 import com.example.model.DesktopPage
 import com.example.model.DesktopShortcut
@@ -27,6 +28,7 @@ import com.example.model.HomeLauncherStatus
 import com.example.model.InAppUpdateStage
 import com.example.model.InstalledApp
 import com.example.model.RingerModeOption
+import com.example.model.SettingsEnvironmentInfo
 import com.example.model.WorkProfileStatus
 import com.example.model.LauncherPreferences
 import com.example.model.ShortcutKind
@@ -41,6 +43,7 @@ import com.example.model.WifiScanState
 import com.example.model.NearbySharingMode
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
+import com.example.model.parentSection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,7 +91,8 @@ data class LauncherUiState(
     val showDesktopLayoutDialog: Boolean = false,
     val activeSettingsSection: Win11SettingsSection = Win11SettingsSection.SYSTEM,
     val activeSettingsSubPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE,
-    val settingsBackStack: List<Win11SettingsSection> = emptyList()
+    val settingsBackStack: List<Win11SettingsSection> = emptyList(),
+    val settingsEnvironmentInfo: SettingsEnvironmentInfo = SettingsEnvironmentInfo()
 )
 
 sealed interface PendingWidgetAction {
@@ -118,6 +122,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val isLoadingAppsFlow = MutableStateFlow(true)
     private val telemetryFlow = MutableStateFlow(systemRepo.readCurrentTelemetry())
     private val homeStatusFlow = MutableStateFlow(systemRepo.readHomeLauncherStatus())
+    private val settingsEnvironmentFlow = MutableStateFlow(systemRepo.readSettingsEnvironmentInfo())
     private val githubUpdateFlow = MutableStateFlow(
         GitHubUpdateState(currentVersion = BuildConfig.VERSION_NAME)
     )
@@ -183,7 +188,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         availableWidgetsFlow,
         isLoadingWidgetsFlow,
         workProfileStatusFlow,
-        uiInteractionFlow
+        uiInteractionFlow,
+        settingsEnvironmentFlow
     ) { values ->
         val prefs = values[0] as LauncherPreferences
         @Suppress("UNCHECKED_CAST")
@@ -198,6 +204,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val isLoadingWidgets = values[8] as Boolean
         val workStatus = values[9] as WorkProfileStatus
         val interaction = values[10] as InteractionState
+        val settingsEnv = values[11] as SettingsEnvironmentInfo
 
         val appByKey = apps.associateBy { it.appKey }
 
@@ -254,7 +261,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             showDesktopLayoutDialog = interaction.showDesktopLayoutDialog,
             activeSettingsSection = interaction.activeSettingsSection,
             activeSettingsSubPage = interaction.activeSettingsSubPage,
-            settingsBackStack = interaction.settingsBackStack
+            settingsBackStack = interaction.settingsBackStack,
+            settingsEnvironmentInfo = settingsEnv
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LauncherUiState())
 
@@ -535,7 +543,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             ShortcutKind.THIS_PC -> openWindow(DesktopWindowType.THIS_PC)
             ShortcutKind.USER_FILES -> openWindow(DesktopWindowType.USER_FILES)
             ShortcutKind.SETTINGS -> openSettingsWindow(Win11SettingsSection.PERSONALIZATION)
-            ShortcutKind.RECYCLE_BIN -> openWindow(DesktopWindowType.RECYCLE_BIN_APPS)
+            ShortcutKind.RECYCLE_BIN -> openWindow(DesktopWindowType.FILE_EXPLORER)
             ShortcutKind.BROWSER -> {
                 if (!systemRepo.openDefaultBrowser()) {
                     showToast("No web browser installed")
@@ -549,6 +557,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         section: Win11SettingsSection = Win11SettingsSection.SYSTEM,
         subPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE
     ) {
+        val resolvedSection = subPage.parentSection() ?: section
+        refreshSettingsEnvironment()
+        refreshTelemetry()
         uiInteractionFlow.update { current ->
             val existing = current.openWindows.firstOrNull { it.type == DesktopWindowType.SETTINGS_PERSONALIZE }
             val updatedList = if (existing == null) {
@@ -557,7 +568,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 current.openWindows.filterNot { it.type == DesktopWindowType.SETTINGS_PERSONALIZE } +
                     existing.copy(isMinimized = false)
             }
-            val nextStack = if (existing != null && !existing.isMinimized && current.activeSettingsSection != section) {
+            val nextStack = if (existing != null && !existing.isMinimized && current.activeSettingsSection != resolvedSection) {
                 (current.settingsBackStack + current.activeSettingsSection).takeLast(12)
             } else {
                 emptyList()
@@ -567,7 +578,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 activeWindowType = DesktopWindowType.SETTINGS_PERSONALIZE,
                 activePanel = ActivePanel.NONE,
                 contextMenu = null,
-                activeSettingsSection = section,
+                activeSettingsSection = resolvedSection,
                 activeSettingsSubPage = subPage,
                 settingsBackStack = nextStack
             )
@@ -575,6 +586,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectSettingsSection(section: Win11SettingsSection) {
+        refreshSettingsEnvironment()
         uiInteractionFlow.update { current ->
             if (current.activeSettingsSection == section && current.activeSettingsSubPage == Win11SettingsSubPage.NONE) {
                 current
@@ -594,19 +606,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun navigateToSettingsSubPage(subPage: Win11SettingsSubPage) {
+        refreshSettingsEnvironment()
         uiInteractionFlow.update { current ->
-            if (current.activeSettingsSection == Win11SettingsSection.SYSTEM &&
+            val targetSection = subPage.parentSection() ?: current.activeSettingsSection
+            if (current.activeSettingsSection == targetSection &&
                 current.activeSettingsSubPage == subPage
             ) {
                 current
             } else {
-                val updatedStack = if (current.activeSettingsSection != Win11SettingsSection.SYSTEM) {
+                val updatedStack = if (current.activeSettingsSection != targetSection) {
                     (current.settingsBackStack + current.activeSettingsSection).takeLast(12)
                 } else {
                     current.settingsBackStack
                 }
                 current.copy(
-                    activeSettingsSection = Win11SettingsSection.SYSTEM,
+                    activeSettingsSection = targetSection,
                     activeSettingsSubPage = subPage,
                     settingsBackStack = updatedStack
                 )
@@ -964,6 +978,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         dismissContextMenu()
     }
 
+    fun moveShortcutToGridCell(
+        shortcutId: String,
+        targetCell: DesktopGridCell,
+        currentResolvedPositions: Map<String, DesktopGridCell>
+    ) {
+        val originCell = currentResolvedPositions[shortcutId]
+        if (originCell == targetCell) {
+            uiInteractionFlow.update { it.copy(selectedShortcutId = shortcutId) }
+            return
+        }
+        val updates = currentResolvedPositions.toMutableMap()
+        val occupantId = currentResolvedPositions.entries
+            .firstOrNull { it.key != shortcutId && it.value == targetCell }
+            ?.key
+        updates[shortcutId] = targetCell
+        if (occupantId != null && originCell != null) {
+            updates[occupantId] = originCell
+        }
+        viewModelScope.launch {
+            prefsRepo.updateShortcutGridPositions(
+                updates = updates,
+                disableAlphabeticalSort = true
+            )
+        }
+        uiInteractionFlow.update {
+            it.copy(
+                selectedShortcutId = shortcutId,
+                contextMenu = null
+            )
+        }
+    }
+
     fun moveWidgetToPage(appWidgetId: Int, targetPageIndex: Int) {
         val pageLabel = uiState.value.preferences.desktopPages.getOrNull(targetPageIndex)?.title
             ?: "Desktop ${targetPageIndex + 1}"
@@ -1157,6 +1203,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val currentSos = torchSosJob?.isActive == true
         telemetryFlow.value = systemRepo.readCurrentTelemetry().copy(isTorchSosActive = currentSos)
         refreshWifiPermissionState()
+        refreshSettingsEnvironment()
+    }
+
+    fun refreshSettingsEnvironment() {
+        homeStatusFlow.value = systemRepo.readHomeLauncherStatus()
+        settingsEnvironmentFlow.value = systemRepo.readSettingsEnvironmentInfo()
+    }
+
+    fun openAppInfoByPackage(packageName: String) {
+        systemRepo.openAppInfo(packageName)
     }
 
     fun refreshWifiPermissionState() {

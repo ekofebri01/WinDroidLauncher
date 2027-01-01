@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -362,7 +364,8 @@ fun Win11ExplorerThisPcView(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(winColors.explorerCanvas),
+            .background(winColors.explorerCanvas)
+            .testTag("explorer_this_pc_list"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -467,6 +470,7 @@ fun Win11ExplorerThisPcView(
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(winColors.explorerNavActive.copy(alpha = 0.45f))
                             .border(1.dp, winColors.subtleBorder, RoundedCornerShape(6.dp))
@@ -481,11 +485,13 @@ fun Win11ExplorerThisPcView(
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(winColors.explorerNavActive.copy(alpha = 0.45f))
                             .border(1.dp, winColors.subtleBorder, RoundedCornerShape(6.dp))
                             .clickable(onClick = onOpenAppManager)
-                            .padding(12.dp),
+                            .padding(12.dp)
+                            .testTag("explorer_apps_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
