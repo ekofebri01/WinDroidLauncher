@@ -106,12 +106,19 @@ fun Win11WifiFloatingPanel(
     }
 
     val connectedDetails = telemetry.wifiDetails
-    val nearbyNetworks = remember(wifiScanState.networks, telemetry.isWifiConnected, connectedDetails.ssid) {
+    val nearbyNetworks = remember(
+        wifiScanState.networks,
+        telemetry.isWifiConnected,
+        connectedDetails.ssid,
+        connectedDetails.bssid
+    ) {
         val all = SystemRepository.dedupeAndSortWifiNetworks(wifiScanState.networks)
         when {
-            telemetry.isWifiConnected && !connectedDetails.ssid.isNullOrBlank() ->
-                all.filterNot { it.isConnected || it.ssid == connectedDetails.ssid }
-            telemetry.isWifiConnected -> all.filterNot { it.isConnected }
+            telemetry.isWifiConnected -> all.filterNot { item ->
+                item.isConnected ||
+                    (!connectedDetails.ssid.isNullOrBlank() && item.ssid == connectedDetails.ssid) ||
+                    (!connectedDetails.bssid.isNullOrBlank() && item.bssid.equals(connectedDetails.bssid, ignoreCase = true))
+            }
             else -> all
         }
     }
@@ -233,6 +240,8 @@ fun Win11WifiFloatingPanel(
                     val isExpanded = expandedKey == CONNECTED_ROW_KEY
                     Win11ConnectedWifiCard(
                         ssid = connectedDetails.ssid ?: "Connected Wi-Fi",
+                        securityLabel = connectedDetails.securitySummary ?: "Connected, secured",
+                        signalLevel = connectedDetails.signalLevel.coerceIn(1, 4),
                         linkSpeedMbps = connectedDetails.linkSpeedMbps,
                         frequencyMhz = connectedDetails.frequencyMhz,
                         ipAddress = connectedDetails.ipAddress,
@@ -303,6 +312,8 @@ fun Win11WifiFloatingPanel(
 @Composable
 private fun Win11ConnectedWifiCard(
     ssid: String,
+    securityLabel: String,
+    signalLevel: Int,
     linkSpeedMbps: Int?,
     frequencyMhz: Int?,
     ipAddress: String?,
@@ -352,7 +363,7 @@ private fun Win11ConnectedWifiCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 WifiLockIcon(
-                    signalLevel = 4,
+                    signalLevel = signalLevel,
                     isSecured = true,
                     badgeBackground = if (isExpanded) cardBg else winColors.micaSurface
                 )
@@ -365,7 +376,7 @@ private fun Win11ConnectedWifiCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Connected, secured",
+                        text = securityLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = winColors.textSecondary
                     )

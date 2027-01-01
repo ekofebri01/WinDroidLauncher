@@ -3,6 +3,9 @@
     <files-path
         name="win11_drive_c"
         path="win11_drive_c/" />
+    <external-path
+        name="external_storage"
+        path="." />
     <cache-path
         name="cache"
         path="." />

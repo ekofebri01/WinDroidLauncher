@@ -540,7 +540,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )
         }
         when (shortcut.kind) {
-            ShortcutKind.THIS_PC -> openWindow(DesktopWindowType.THIS_PC)
+            ShortcutKind.THIS_PC -> openWindow(DesktopWindowType.FILE_EXPLORER)
             ShortcutKind.USER_FILES -> openWindow(DesktopWindowType.USER_FILES)
             ShortcutKind.SETTINGS -> openSettingsWindow(Win11SettingsSection.PERSONALIZATION)
             ShortcutKind.RECYCLE_BIN -> openWindow(DesktopWindowType.FILE_EXPLORER)
@@ -656,16 +656,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openWindow(type: DesktopWindowType) {
+        val resolvedType = if (type == DesktopWindowType.THIS_PC) {
+            DesktopWindowType.FILE_EXPLORER
+        } else {
+            type
+        }
         uiInteractionFlow.update { current ->
-            val existing = current.openWindows.firstOrNull { it.type == type }
+            val existing = current.openWindows.firstOrNull { it.type == resolvedType }
             val updatedList = if (existing == null) {
-                current.openWindows + DesktopWindowState(type = type)
+                current.openWindows + DesktopWindowState(type = resolvedType)
             } else {
-                current.openWindows.filterNot { it.type == type } + existing.copy(isMinimized = false)
+                current.openWindows.filterNot { it.type == resolvedType } + existing.copy(isMinimized = false)
             }
             current.copy(
                 openWindows = updatedList,
-                activeWindowType = type,
+                activeWindowType = resolvedType,
                 activePanel = ActivePanel.NONE,
                 contextMenu = null
             )
@@ -1381,6 +1386,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (wasActive) {
             systemRepo.setTorchEnabled(false)
             telemetryFlow.update { it.copy(isFlashlightOn = false, isTorchSosActive = false) }
+        }
+    }
+
+    fun performShutdown() {
+        closeAllPanels()
+        if (!systemRepo.performShutdown()) {
+            showToast("Mematikan perangkat memerlukan akses root atau izin sistem.")
+        }
+    }
+
+    fun performRestart() {
+        closeAllPanels()
+        if (!systemRepo.performReboot(null)) {
+            showToast("Restart perangkat memerlukan akses root atau izin sistem.")
+        }
+    }
+
+    fun performRecoveryReboot() {
+        closeAllPanels()
+        if (!systemRepo.performReboot("recovery")) {
+            showToast("Reboot ke Recovery memerlukan perangkat berstatus Root.")
+        }
+    }
+
+    fun performBootloaderReboot() {
+        closeAllPanels()
+        if (!systemRepo.performReboot("bootloader")) {
+            showToast("Reboot ke Bootloader memerlukan perangkat berstatus Root.")
         }
     }
 

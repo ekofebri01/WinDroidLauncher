@@ -670,6 +670,5 @@ fun WindowTypeIconView(
         DesktopWindowType.THIS_PC -> Win11ThisPcIcon(modifier = modifier, size = size)
         DesktopWindowType.USER_FILES -> Win11FolderIcon(modifier = modifier, size = size)
         DesktopWindowType.SETTINGS_PERSONALIZE -> Win11SettingsIcon(modifier = modifier, size = size)
-        DesktopWindowType.TASKBAR_PANEL_SETTINGS -> Win11SettingsIcon(modifier = modifier, size = size)
     }
 }

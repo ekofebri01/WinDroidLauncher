@@ -107,6 +107,10 @@ fun Win11StartMenu(
     onClearAvatarClick: () -> Unit = {},
     onOpenSystemAccounts: () -> Unit = {},
     onSignOutClick: () -> Unit = {},
+    onShutdownClick: () -> Unit = {},
+    onRestartClick: () -> Unit = {},
+    onRecoveryClick: () -> Unit = {},
+    onBootloaderClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val winColors = LocalWin11Colors.current
@@ -370,6 +374,51 @@ fun Win11StartMenu(
                             onDismissRequest = onTogglePowerMenu,
                             containerColor = winColors.micaSurface
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Shut down", color = winColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = winColors.textPrimary)
+                                },
+                                onClick = {
+                                    onTogglePowerMenu()
+                                    onShutdownClick()
+                                },
+                                modifier = Modifier.testTag("power_menu_shutdown")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Restart", color = winColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = winColors.textPrimary)
+                                },
+                                onClick = {
+                                    onTogglePowerMenu()
+                                    onRestartClick()
+                                },
+                                modifier = Modifier.testTag("power_menu_restart")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Restart to Recovery (Root)", color = winColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = winColors.accent)
+                                },
+                                onClick = {
+                                    onTogglePowerMenu()
+                                    onRecoveryClick()
+                                },
+                                modifier = Modifier.testTag("power_menu_recovery")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Restart to Bootloader (Root)", color = winColors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = winColors.accent)
+                                },
+                                onClick = {
+                                    onTogglePowerMenu()
+                                    onBootloaderClick()
+                                },
+                                modifier = Modifier.testTag("power_menu_bootloader")
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = winColors.subtleBorder)
                             DropdownMenuItem(
                                 text = { Text("Lock screen", color = winColors.textPrimary) },
                                 leadingIcon = {
@@ -839,7 +888,7 @@ private fun SearchResultsPane(
                 item(key = "tool_this_pc") {
                     SearchSystemRow(
                         title = "This PC",
-                        subtitle = "System specs, RAM & internal disk",
+                        subtitle = "Browse drives, mounted folders & device storage",
                         icon = { Win11ThisPcIcon(size = 26.dp) },
                         onClick = { onOpenWindow(DesktopWindowType.THIS_PC) }
                     )

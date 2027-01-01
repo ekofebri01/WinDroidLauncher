@@ -1,7 +1,11 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FileExplorerRepository
@@ -27,19 +31,57 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
 
     private val repo = FileExplorerRepository(application)
 
-    private val _state = MutableStateFlow(FileExplorerState())
+    private val _state = MutableStateFlow(
+        FileExplorerState(storageStatus = repo.getStorageStatus())
+    )
     val state: StateFlow<FileExplorerState> = _state.asStateFlow()
 
     private val _toastEvent = MutableStateFlow<String?>(null)
     val toastEvent: StateFlow<String?> = _toastEvent.asStateFlow()
 
+    @Volatile
+    private var userMutatedDisplayPrefs = false
+
     init {
         viewModelScope.launch {
+            val initialPrefs = repo.loadInitialPrefs()
+            _state.update { current ->
+                if (userMutatedDisplayPrefs) {
+                    current.copy(
+                        mountedSafFolders = initialPrefs.mountedSafFolders,
+                        storageStatus = repo.getStorageStatus()
+                    )
+                } else {
+                    current.copy(
+                        mountedSafFolders = initialPrefs.mountedSafFolders,
+                        sortBy = initialPrefs.sortBy,
+                        sortAscending = initialPrefs.sortAscending,
+                        viewMode = initialPrefs.viewMode,
+                        showDetailsPane = initialPrefs.showDetailsPane,
+                        showHiddenFiles = initialPrefs.showHiddenFiles,
+                        compactView = initialPrefs.compactView,
+                        showItemCheckBoxes = initialPrefs.showItemCheckBoxes,
+                        storageStatus = repo.getStorageStatus()
+                    )
+                }
+            }
+            refreshCurrentTab()
+
             repo.mountedFoldersFlow.collect { mounted ->
                 _state.update { it.copy(mountedSafFolders = mounted) }
             }
         }
-        refreshCurrentTab()
+    }
+
+    fun onAppResumed() {
+        val prevStatus = _state.value.storageStatus
+        val nextStatus = repo.getStorageStatus()
+        _state.update { it.copy(storageStatus = nextStatus) }
+        if (prevStatus.hasAllFilesAccess != nextStatus.hasAllFilesAccess ||
+            prevStatus.isRealInternalRootActive != nextStatus.isRealInternalRootActive
+        ) {
+            refreshCurrentTab()
+        }
     }
 
     fun openLocationInActiveOrNewTab(location: ExplorerLocation) {
@@ -81,6 +123,12 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
             )
         }
         refreshCurrentTab()
+    }
+
+    fun openFolderInNewTab(item: ExplorerItem) {
+        if (!item.isDirectory) return
+        val targetLoc = folderItemToLocation(item) ?: return
+        addNewTab(targetLoc)
     }
 
     fun selectTab(index: Int) {
@@ -188,8 +236,8 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
 
     fun openMountedSafFolder(mounted: MountedSafFolder) {
         val treeUri = Uri.parse(mounted.treeUriString)
-        val docId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
-        val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
+        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
         navigateTo(
             ExplorerLocation.SafFolder(
                 treeUriString = mounted.treeUriString,
@@ -221,19 +269,21 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
         val snapshot = _state.value
         val location = snapshot.activeTab.location
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true) }
+            _state.update { it.copy(isLoading = true, storageStatus = repo.getStorageStatus()) }
             val items = repo.listItems(
                 location = location,
                 sortBy = snapshot.sortBy,
                 ascending = snapshot.sortAscending,
-                searchQuery = snapshot.searchQuery
+                searchQuery = snapshot.searchQuery,
+                showHiddenFiles = snapshot.showHiddenFiles
             )
-            val recent = repo.listRecentFiles()
+            val recent = repo.listRecentFiles(showHiddenFiles = snapshot.showHiddenFiles)
             _state.update {
                 it.copy(
                     currentItems = items,
                     recentFiles = recent,
-                    isLoading = false
+                    isLoading = false,
+                    storageStatus = repo.getStorageStatus()
                 )
             }
         }
@@ -245,19 +295,57 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun setViewMode(mode: ExplorerViewMode) {
+        userMutatedDisplayPrefs = true
         _state.update { it.copy(viewMode = mode) }
+        viewModelScope.launch { repo.saveViewMode(mode) }
     }
 
     fun setSortBy(sortBy: ExplorerSortBy) {
+        userMutatedDisplayPrefs = true
+        var nextAsc = true
         _state.update { current ->
-            val asc = if (current.sortBy == sortBy) !current.sortAscending else true
-            current.copy(sortBy = sortBy, sortAscending = asc)
+            nextAsc = if (current.sortBy == sortBy) !current.sortAscending else true
+            current.copy(sortBy = sortBy, sortAscending = nextAsc)
         }
+        viewModelScope.launch { repo.saveSortPreferences(sortBy, nextAsc) }
+        refreshCurrentTab()
+    }
+
+    fun setSortDirection(ascending: Boolean) {
+        userMutatedDisplayPrefs = true
+        val currentSort = _state.value.sortBy
+        _state.update { it.copy(sortAscending = ascending) }
+        viewModelScope.launch { repo.saveSortPreferences(currentSort, ascending) }
         refreshCurrentTab()
     }
 
     fun toggleDetailsPane() {
-        _state.update { it.copy(showDetailsPane = !it.showDetailsPane) }
+        userMutatedDisplayPrefs = true
+        val next = !_state.value.showDetailsPane
+        _state.update { it.copy(showDetailsPane = next) }
+        viewModelScope.launch { repo.saveShowDetailsPane(next) }
+    }
+
+    fun toggleHiddenFiles() {
+        userMutatedDisplayPrefs = true
+        val next = !_state.value.showHiddenFiles
+        _state.update { it.copy(showHiddenFiles = next) }
+        viewModelScope.launch { repo.saveShowHiddenFiles(next) }
+        refreshCurrentTab()
+    }
+
+    fun toggleCompactView() {
+        userMutatedDisplayPrefs = true
+        val next = !_state.value.compactView
+        _state.update { it.copy(compactView = next) }
+        viewModelScope.launch { repo.saveCompactView(next) }
+    }
+
+    fun toggleItemCheckBoxes() {
+        userMutatedDisplayPrefs = true
+        val next = !_state.value.showItemCheckBoxes
+        _state.update { it.copy(showItemCheckBoxes = next) }
+        viewModelScope.launch { repo.saveShowItemCheckBoxes(next) }
     }
 
     fun toggleItemSelection(itemId: String) {
@@ -272,42 +360,30 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
         _state.update { it.copy(selectedIds = setOf(itemId)) }
     }
 
+    fun selectAllItems() {
+        _state.update { current ->
+            current.copy(selectedIds = current.currentItems.map { it.id }.toSet())
+        }
+    }
+
+    fun invertSelection() {
+        _state.update { current ->
+            val allIds = current.currentItems.map { it.id }.toSet()
+            current.copy(selectedIds = allIds - current.selectedIds)
+        }
+    }
+
     fun clearSelection() {
         _state.update { it.copy(selectedIds = emptySet()) }
     }
 
     fun openItem(item: ExplorerItem) {
         if (item.isDirectory) {
-            when {
-                item.localRelativePath != null -> {
-                    navigateTo(
-                        ExplorerLocation.LocalFolder(
-                            relativePath = item.localRelativePath,
-                            title = item.name
-                        )
-                    )
-                }
-                item.safDocumentUri != null && item.safTreeUri != null -> {
-                    val cur = _state.value.activeTab.location
-                    val trail = if (cur is ExplorerLocation.SafFolder) {
-                        cur.breadcrumbs + SafBreadcrumb(item.safDocumentUri, item.name)
-                    } else {
-                        listOf(SafBreadcrumb(item.safDocumentUri, item.name))
-                    }
-                    navigateTo(
-                        ExplorerLocation.SafFolder(
-                            treeUriString = item.safTreeUri,
-                            documentUriString = item.safDocumentUri,
-                            title = item.name,
-                            breadcrumbs = trail
-                        )
-                    )
-                }
-            }
+            val loc = folderItemToLocation(item)
+            if (loc != null) navigateTo(loc)
             return
         }
 
-        // File opening / previewing
         when (item.kind) {
             FileItemKind.TEXT -> {
                 viewModelScope.launch {
@@ -328,7 +404,7 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
                 }
             }
             FileItemKind.IMAGE -> {
-                val uri = repo.getShareOrViewUri(item)?.toString()
+                val uri = item.safDocumentUri ?: repo.getShareOrViewUri(item)?.toString()
                 if (uri != null) {
                     _state.update {
                         it.copy(
@@ -347,6 +423,32 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
                     _toastEvent.value = "No app installed to open ${item.name}"
                 }
             }
+        }
+    }
+
+    private fun folderItemToLocation(item: ExplorerItem): ExplorerLocation? {
+        return when {
+            item.localRelativePath != null -> {
+                ExplorerLocation.LocalFolder(
+                    relativePath = item.localRelativePath,
+                    title = item.name
+                )
+            }
+            item.safDocumentUri != null && item.safTreeUri != null -> {
+                val cur = _state.value.activeTab.location
+                val trail = if (cur is ExplorerLocation.SafFolder) {
+                    cur.breadcrumbs + SafBreadcrumb(item.safDocumentUri, item.name)
+                } else {
+                    listOf(SafBreadcrumb(item.safDocumentUri, item.name))
+                }
+                ExplorerLocation.SafFolder(
+                    treeUriString = item.safTreeUri,
+                    documentUriString = item.safDocumentUri,
+                    title = item.name,
+                    breadcrumbs = trail
+                )
+            }
+            else -> null
         }
     }
 
@@ -403,11 +505,14 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
 
     fun importFileUri(uri: Uri) {
         val loc = _state.value.activeTab.location
-        val targetRel = if (loc is ExplorerLocation.LocalFolder) loc.relativePath else "Documents"
+        val targetLoc = when (loc) {
+            is ExplorerLocation.LocalFolder, is ExplorerLocation.SafFolder -> loc
+            else -> ExplorerLocation.LocalFolder("Downloads", "Downloads")
+        }
         viewModelScope.launch {
-            if (repo.importUriToLocalFolder(uri, targetRel)) {
-                if (loc !is ExplorerLocation.LocalFolder) {
-                    navigateTo(ExplorerLocation.LocalFolder("Documents", "Documents"))
+            if (repo.importUriToLocation(uri, targetLoc)) {
+                if (loc !is ExplorerLocation.LocalFolder && loc !is ExplorerLocation.SafFolder) {
+                    navigateTo(targetLoc)
                 } else {
                     refreshCurrentTab()
                 }
@@ -430,10 +535,9 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun renameSelectedItem(newName: String) {
-        val selected = selectedItems().firstOrNull() ?: return
+    fun renameItem(item: ExplorerItem, newName: String) {
         viewModelScope.launch {
-            if (repo.renameItem(selected, newName)) {
+            if (repo.renameItem(item, newName)) {
                 _state.update { it.copy(selectedIds = emptySet()) }
                 refreshCurrentTab()
             } else {
@@ -442,8 +546,18 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun renameSelectedItem(newName: String) {
+        val selected = selectedItems().firstOrNull() ?: return
+        renameItem(selected, newName)
+    }
+
     fun copySelected() {
         val items = selectedItems()
+        if (items.isEmpty()) return
+        copyItems(items)
+    }
+
+    fun copyItems(items: List<ExplorerItem>) {
         if (items.isEmpty()) return
         _state.update {
             it.copy(clipboard = ExplorerClipboard(items = items, mode = ClipboardMode.COPY))
@@ -454,6 +568,11 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
     fun cutSelected() {
         val items = selectedItems()
         if (items.isEmpty()) return
+        cutItems(items)
+    }
+
+    fun cutItems(items: List<ExplorerItem>) {
+        if (items.isEmpty()) return
         _state.update {
             it.copy(clipboard = ExplorerClipboard(items = items, mode = ClipboardMode.CUT))
         }
@@ -461,14 +580,24 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun pasteClipboard() {
-        val clip = _state.value.clipboard ?: return
         val loc = _state.value.activeTab.location
-        if (loc !is ExplorerLocation.LocalFolder) {
-            _toastEvent.value = "Open a Local Disk folder to paste"
+        pasteClipboardInto(loc)
+    }
+
+    fun pasteIntoFolderItem(folder: ExplorerItem) {
+        if (!folder.isDirectory) return
+        val dest = folderItemToLocation(folder) ?: return
+        pasteClipboardInto(dest)
+    }
+
+    private fun pasteClipboardInto(destination: ExplorerLocation) {
+        val clip = _state.value.clipboard ?: return
+        if (destination !is ExplorerLocation.LocalFolder && destination !is ExplorerLocation.SafFolder) {
+            _toastEvent.value = "Open Local Disk or Device Storage folder to paste"
             return
         }
         viewModelScope.launch {
-            if (repo.pasteItems(clip.items, clip.mode == ClipboardMode.CUT, loc)) {
+            if (repo.pasteItems(clip.items, clip.mode == ClipboardMode.CUT, destination)) {
                 if (clip.mode == ClipboardMode.CUT) {
                     _state.update { it.copy(clipboard = null) }
                 }
@@ -483,17 +612,31 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
     fun deleteSelected() {
         val items = selectedItems()
         if (items.isEmpty()) return
+        deleteItems(items)
+    }
+
+    fun deleteItems(items: List<ExplorerItem>) {
+        if (items.isEmpty()) return
         val inTrash = _state.value.activeTab.location == ExplorerLocation.RecycleBin
         viewModelScope.launch {
-            repo.deleteItems(items, fromRecycleBin = inTrash)
+            val ok = repo.deleteItems(items, fromRecycleBin = inTrash)
             _state.update { it.copy(selectedIds = emptySet()) }
             refreshCurrentTab()
-            _toastEvent.value = if (inTrash) "Deleted permanently" else "Moved to Recycle Bin"
+            _toastEvent.value = when {
+                !ok -> "Some items could not be deleted"
+                inTrash -> "Deleted permanently"
+                else -> "Moved to Recycle Bin"
+            }
         }
     }
 
     fun restoreSelectedFromTrash() {
         val items = selectedItems()
+        if (items.isEmpty()) return
+        restoreItemsFromTrash(items)
+    }
+
+    fun restoreItemsFromTrash(items: List<ExplorerItem>) {
         if (items.isEmpty()) return
         viewModelScope.launch {
             repo.restoreFromRecycleBin(items)
@@ -510,6 +653,31 @@ class FileExplorerViewModel(application: Application) : AndroidViewModel(applica
             refreshCurrentTab()
             _toastEvent.value = "Recycle Bin emptied"
         }
+    }
+
+    fun copyPathToClipboard(item: ExplorerItem?) {
+        val path = item?.absolutePath
+            ?: item?.safDocumentUri
+            ?: repo.resolveDisplayPath(_state.value.activeTab.location)
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Path", path))
+        _toastEvent.value = "Path copied: $path"
+    }
+
+    fun inspectProperties(item: ExplorerItem?) {
+        val loc = _state.value.activeTab.location
+        viewModelScope.launch {
+            val props = if (item != null) {
+                repo.inspectItemProperties(item, loc)
+            } else {
+                repo.inspectLocationProperties(loc)
+            }
+            _state.update { it.copy(propertiesInfo = props) }
+        }
+    }
+
+    fun dismissProperties() {
+        _state.update { it.copy(propertiesInfo = null) }
     }
 
     fun selectedItems(): List<ExplorerItem> {

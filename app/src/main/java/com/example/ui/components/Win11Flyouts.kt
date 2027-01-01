@@ -32,11 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Brightness6
@@ -54,7 +51,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.HorizontalDivider
@@ -85,11 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import com.example.model.ContextMenuRequest
-import com.example.model.DesktopIconSize
 import com.example.model.DesktopPage
-import com.example.model.DesktopShortcut
 import com.example.model.DesktopWindowState
 import com.example.model.GitHubUpdateState
 import com.example.model.BluetoothScanState
@@ -1499,255 +1491,6 @@ private fun HiddenTrayOverflowTile(
             contentDescription = description,
             tint = if (isActive) winColors.accent else winColors.textPrimary,
             modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
-fun Win11ContextMenuDialog(
-    request: ContextMenuRequest,
-    preferences: LauncherPreferences,
-    onDismiss: () -> Unit,
-    onOpenShortcut: (DesktopShortcut) -> Unit,
-    onOpenApp: (InstalledApp) -> Unit,
-    onTogglePinStart: (String) -> Unit,
-    onTogglePinTaskbar: (String) -> Unit,
-    onToggleDesktopApp: (String) -> Unit,
-    onRemoveShortcut: (DesktopShortcut) -> Unit,
-    onOpenAppInfo: (InstalledApp) -> Unit,
-    onSetIconSize: (DesktopIconSize) -> Unit,
-    onToggleSortAlpha: () -> Unit,
-    onRefreshDesktop: () -> Unit,
-    onOpenPersonalize: () -> Unit,
-    onRestoreDefaultShortcuts: () -> Unit,
-    onOpenHomeSettings: () -> Unit,
-    fallbackHomeLabel: String? = null,
-    onSwitchToSystemHome: () -> Unit = {},
-    hasDesktopWidgets: Boolean = false,
-    onAddWidget: () -> Unit = {},
-    onEditWidgets: () -> Unit = {},
-    onOpenDesktopLayout: () -> Unit = {},
-    desktopPages: List<DesktopPage> = emptyList(),
-    activeDesktopPage: Int = 0,
-    onAddDesktopPage: () -> Unit = {},
-    onMoveShortcutToPage: (shortcutId: String, targetPageIndex: Int) -> Unit = { _, _ -> }
-) {
-    val winColors = LocalWin11Colors.current
-    val shape = RoundedCornerShape(12.dp)
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier
-                .widthIn(min = 240.dp, max = 300.dp)
-                .shadow(24.dp, shape)
-                .border(1.dp, winColors.border, shape),
-            shape = shape,
-            color = winColors.micaSurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp)
-            ) {
-                if (request.isDesktopBackground) {
-                    Text(
-                        text = "Desktop options",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = winColors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Widgets,
-                        label = "Tambah Widget Aplikasi",
-                        onClick = {
-                            onDismiss()
-                            onAddWidget()
-                        }
-                    )
-                    if (hasDesktopWidgets) {
-                        ContextMenuRow(
-                            icon = Icons.Rounded.Tune,
-                            label = "Atur / Ubah Ukuran Widget",
-                            onClick = {
-                                onDismiss()
-                                onEditWidgets()
-                            }
-                        )
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Add,
-                        label = "Tambah halaman desktop",
-                        onClick = {
-                            onDismiss()
-                            onAddDesktopPage()
-                        }
-                    )
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Tune,
-                        label = "Grid, ukuran & halaman desktop...",
-                        onClick = {
-                            onDismiss()
-                            onOpenDesktopLayout()
-                        }
-                    )
-                    DesktopIconSize.entries.forEach { size ->
-                        val selected = preferences.desktopIconSize == size
-                        ContextMenuRow(
-                            icon = Icons.Rounded.Settings,
-                            label = if (selected) "✓ ${size.label}" else "   ${size.label}",
-                            onClick = { onSetIconSize(size) }
-                        )
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Refresh,
-                        label = if (preferences.sortAlphabetically) "✓ Sort by Name" else "Sort by Name",
-                        onClick = onToggleSortAlpha
-                    )
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Refresh,
-                        label = "Refresh desktop",
-                        onClick = {
-                            onRefreshDesktop()
-                            onDismiss()
-                        }
-                    )
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Home,
-                        label = "Restore default icons",
-                        onClick = {
-                            onRestoreDefaultShortcuts()
-                            onDismiss()
-                        }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Settings,
-                        label = "Personalize",
-                        onClick = {
-                            onDismiss()
-                            onOpenPersonalize()
-                        }
-                    )
-                    ContextMenuRow(
-                        icon = Icons.Rounded.Home,
-                        label = "Set as Default Launcher (Aman)",
-                        onClick = {
-                            onDismiss()
-                            onOpenHomeSettings()
-                        }
-                    )
-                    if (!fallbackHomeLabel.isNullOrBlank()) {
-                        ContextMenuRow(
-                            icon = Icons.AutoMirrored.Rounded.ExitToApp,
-                            label = "Kembali ke $fallbackHomeLabel",
-                            onClick = {
-                                onDismiss()
-                                onSwitchToSystemHome()
-                            }
-                        )
-                    }
-                } else {
-                    val app = request.app
-                    val shortcut = request.shortcut
-                    val title = shortcut?.label ?: app?.label ?: "Options"
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = winColors.accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
-                    if (shortcut != null) {
-                        ContextMenuRow(
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            label = "Open",
-                            onClick = { onOpenShortcut(shortcut) }
-                        )
-                    } else if (app != null) {
-                        ContextMenuRow(
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            label = "Open",
-                            onClick = { onOpenApp(app) }
-                        )
-                    }
-
-                    if (app != null) {
-                        val isStartPinned = preferences.pinnedStartPackages.contains(app.appKey)
-                        val isTaskbarPinned = preferences.pinnedTaskbarPackages.contains(app.appKey)
-                        val isDesktopPinned = preferences.desktopAppPackages.contains(app.appKey)
-
-                        ContextMenuRow(
-                            icon = Icons.Rounded.PushPin,
-                            label = if (isStartPinned) "Unpin from Start" else "Pin to Start",
-                            onClick = { onTogglePinStart(app.appKey) }
-                        )
-                        ContextMenuRow(
-                            icon = Icons.Rounded.PushPin,
-                            label = if (isTaskbarPinned) "Unpin from Taskbar" else "Pin to Taskbar",
-                            onClick = { onTogglePinTaskbar(app.appKey) }
-                        )
-                        ContextMenuRow(
-                            icon = Icons.Rounded.Home,
-                            label = if (isDesktopPinned) "Remove from Desktop" else "Add shortcut to Desktop",
-                            onClick = { onToggleDesktopApp(app.appKey) }
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
-                        ContextMenuRow(
-                            icon = Icons.Rounded.Info,
-                            label = "App info & Uninstall",
-                            onClick = { onOpenAppInfo(app) }
-                        )
-                    } else if (shortcut != null) {
-                        ContextMenuRow(
-                            icon = Icons.Rounded.Close,
-                            label = "Hide from Desktop",
-                            onClick = { onRemoveShortcut(shortcut) }
-                        )
-                    }
-
-                    if (shortcut != null && desktopPages.size > 1) {
-                        val currentPage = preferences.desktopShortcutPages[shortcut.id] ?: activeDesktopPage
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = winColors.subtleBorder)
-                        desktopPages.forEachIndexed { pageIdx, page ->
-                            if (pageIdx != currentPage) {
-                                ContextMenuRow(
-                                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                                    label = "Pindah ke ${page.title}",
-                                    onClick = { onMoveShortcutToPage(shortcut.id, pageIdx) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ContextMenuRow(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit
-) {
-    val winColors = LocalWin11Colors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = winColors.textPrimary, modifier = Modifier.size(18.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = winColors.textPrimary
         )
     }
 }

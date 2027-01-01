@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,18 +12,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,16 +43,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.model.ExplorerItem
 import com.example.model.ExplorerPreviewState
-import com.example.model.FileItemKind
+import com.example.model.ExplorerPropertiesInfo
 import com.example.ui.theme.LocalWin11Colors
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,6 +126,133 @@ fun ExplorerNameInputDialog(
 }
 
 @Composable
+fun ExplorerPropertiesDialog(
+    properties: ExplorerPropertiesInfo,
+    onCopyPath: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val winColors = LocalWin11Colors.current
+    val shape = RoundedCornerShape(12.dp)
+    val bytesText = NumberFormat.getNumberInstance(Locale.getDefault()).format(properties.sizeBytes)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = shape,
+            color = winColors.micaSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, winColors.border, shape)
+                .testTag("explorer_properties_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (properties.isDirectory) {
+                            Win11BadgedFolderIcon(variant = folderVariantForName(properties.name), size = 28.dp)
+                        } else {
+                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = winColors.accent, modifier = Modifier.size(26.dp))
+                        }
+                        Text(
+                            text = "${properties.name} Properties",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = winColors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = winColors.textPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                HorizontalDivider(color = winColors.subtleBorder)
+
+                PropRow("Type", properties.kindLabel)
+                PropRow("Location", properties.locationLabel)
+                PropRow("Full path", properties.fullPath)
+                PropRow(
+                    "Size",
+                    "${formatExplorerBytes(properties.sizeBytes, false)} ($bytesText bytes)"
+                )
+                if (properties.isDirectory) {
+                    PropRow("Contains", "${properties.containsFiles} Files, ${properties.containsFolders} Folders")
+                }
+                if (properties.lastModifiedMillis > 0L) {
+                    PropRow("Modified", formatExplorerDate(properties.lastModifiedMillis))
+                }
+                if (properties.mimeType.isNotBlank()) {
+                    PropRow("MIME type", properties.mimeType)
+                }
+                PropRow(
+                    "Attributes",
+                    buildList {
+                        add(if (properties.isWritable) "Read / Write" else "Read-only")
+                        if (properties.isHidden) add("Hidden")
+                    }.joinToString(", ")
+                )
+
+                HorizontalDivider(color = winColors.subtleBorder)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = onCopyPath) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy path")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = winColors.accentSoft)
+                    ) {
+                        Text("OK")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PropRow(label: String, value: String) {
+    val winColors = LocalWin11Colors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            color = winColors.textSecondary,
+            modifier = Modifier.width(82.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            color = winColors.textPrimary,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
 fun ExplorerPreviewDialog(
     preview: ExplorerPreviewState,
     onDismiss: () -> Unit,
@@ -166,8 +292,8 @@ fun ExplorerPreviewDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = winColors.textPrimary)
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = winColors.textPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
 

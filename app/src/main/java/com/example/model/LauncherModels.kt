@@ -149,8 +149,7 @@ enum class DesktopWindowType(val defaultTitle: String) {
     FILE_EXPLORER("File Explorer"),
     THIS_PC("This PC"),
     USER_FILES("User Files"),
-    SETTINGS_PERSONALIZE("Settings"),
-    TASKBAR_PANEL_SETTINGS("Taskbar & Panel Settings")
+    SETTINGS_PERSONALIZE("Settings")
 }
 
 enum class Win11SettingsSection(val label: String) {
@@ -190,6 +189,7 @@ enum class Win11SettingsSubPage {
     NET_VPN,
     PERS_BACKGROUND,
     PERS_COLORS,
+    PERS_TASKBAR,
     APPS_INSTALLED,
     APPS_ANDROID_SETTINGS,
     APPS_DEFAULT_HOME,
@@ -233,7 +233,8 @@ fun Win11SettingsSubPage.parentSection(): Win11SettingsSection? = when (this) {
     Win11SettingsSubPage.NET_VPN -> Win11SettingsSection.NETWORK
 
     Win11SettingsSubPage.PERS_BACKGROUND,
-    Win11SettingsSubPage.PERS_COLORS -> Win11SettingsSection.PERSONALIZATION
+    Win11SettingsSubPage.PERS_COLORS,
+    Win11SettingsSubPage.PERS_TASKBAR -> Win11SettingsSection.PERSONALIZATION
 
     Win11SettingsSubPage.APPS_INSTALLED,
     Win11SettingsSubPage.APPS_ANDROID_SETTINGS,
@@ -287,7 +288,12 @@ data class WifiConnectionDetails(
     val linkSpeedMbps: Int? = null,
     val frequencyMhz: Int? = null,
     val signalLevel: Int = 0,
-    val ipAddress: String? = null
+    val ipAddress: String? = null,
+    val bssid: String? = null,
+    val wifiStandardLabel: String? = null,
+    val gatewayAddress: String? = null,
+    val dnsServersLabel: String? = null,
+    val securitySummary: String? = null
 )
 
 @Immutable

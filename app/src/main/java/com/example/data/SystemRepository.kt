@@ -30,6 +30,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
@@ -97,6 +98,9 @@ class SystemRepository(private val context: Context) {
     private var torchEnabled = false
     private var torchMaxStrength = 1
     private var torchCurrentStrength = 1
+
+    @Volatile
+    private var latestCallbackWifiInfo: WifiInfo? = null
 
     init {
         torchCameraId = runCatching {
@@ -365,6 +369,10 @@ class SystemRepository(private val context: Context) {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction("android.media.VOLUME_CHANGED_ACTION")
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            @Suppress("DEPRECATION")
+            addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            addAction(WifiManager.RSSI_CHANGED_ACTION)
         }
         ContextCompat.registerReceiver(
             context,
@@ -386,10 +394,39 @@ class SystemRepository(private val context: Context) {
             true
         }.getOrDefault(false)
 
+        val wifiLocationCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities
+                ) {
+                    latestCallbackWifiInfo = networkCapabilities.transportInfo as? WifiInfo
+                    emitSnapshot()
+                }
+
+                override fun onLost(network: Network) {
+                    latestCallbackWifiInfo = null
+                    emitSnapshot()
+                }
+            }
+        } else null
+        val wifiCallbackRegistered = if (wifiLocationCallback != null) {
+            runCatching {
+                val request = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build()
+                connectivityManager.registerNetworkCallback(request, wifiLocationCallback)
+                true
+            }.getOrDefault(false)
+        } else false
+
         awaitClose {
             runCatching { context.unregisterReceiver(batteryReceiver) }
             if (callbackRegistered) {
                 runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+            }
+            if (wifiCallbackRegistered && wifiLocationCallback != null) {
+                runCatching { connectivityManager.unregisterNetworkCallback(wifiLocationCallback) }
             }
         }
     }
@@ -558,6 +595,7 @@ class SystemRepository(private val context: Context) {
         )
     }
 
+    @SuppressLint("MissingPermission")
     private fun readWifiDetails(isWifiConnected: Boolean): WifiConnectionDetails {
         val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         val isEnabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(isWifiConnected)
@@ -567,22 +605,70 @@ class SystemRepository(private val context: Context) {
         val activeNetwork = runCatching { connectivityManager.activeNetwork }.getOrNull()
         val caps = activeNetwork?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
         val linkProps = activeNetwork?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
-        val wifiInfo: WifiInfo? = runCatching {
+        val callbackWifiInfo = latestCallbackWifiInfo
+        val capsWifiInfo: WifiInfo? = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 caps?.transportInfo as? WifiInfo
+            } else null
+        }.getOrNull()
+        @Suppress("DEPRECATION")
+        val legacyWifiInfo: WifiInfo? = runCatching { wifiManager?.connectionInfo }.getOrNull()
+
+        val wifiInfos = listOfNotNull(callbackWifiInfo, capsWifiInfo, legacyWifiInfo)
+        val primaryWifiInfo = wifiInfos.firstOrNull()
+
+        fun sanitizeSsid(raw: String?): String? {
+            val cleaned = raw?.trim()?.trim('"') ?: return null
+            if (cleaned.isBlank() ||
+                cleaned.equals("<unknown ssid>", ignoreCase = true) ||
+                cleaned.equals("0x", ignoreCase = true)
+            ) {
+                return null
+            }
+            return cleaned
+        }
+
+        val activeBssid = wifiInfos
+            .mapNotNull { info ->
+                runCatching { info.bssid }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() && it != "02:00:00:00:00:00" }
+            }
+            .firstOrNull()
+
+        val scanResults: List<ScanResult> = if (wifiManager != null && hasLocationPermission()) {
+            runCatching { wifiManager.scanResults.orEmpty() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val matchedScanResult = if (activeBssid != null) {
+            scanResults.firstOrNull { it.BSSID.equals(activeBssid, ignoreCase = true) }
+        } else null
+
+        val scanResultSsid = matchedScanResult?.let { sr ->
+            val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                sr.wifiSsid?.toString()
             } else {
                 @Suppress("DEPRECATION")
-                wifiManager?.connectionInfo
+                sr.SSID
             }
-        }.getOrNull()
-
-        val rawSsid = wifiInfo?.ssid?.trim('"')
-        val cleanSsid = rawSsid?.takeIf {
-            it.isNotBlank() && !it.equals("<unknown ssid>", ignoreCase = true)
+            sanitizeSsid(raw)
         }
-        val linkSpeed = wifiInfo?.linkSpeed?.takeIf { it > 0 }
-        val freq = wifiInfo?.frequency?.takeIf { it > 0 }
-        val rssi = wifiInfo?.rssi ?: -60
+
+        val cleanSsid = wifiInfos.firstNotNullOfOrNull { sanitizeSsid(it.ssid) } ?: scanResultSsid
+
+        val linkSpeed = wifiInfos.firstNotNullOfOrNull { info ->
+            info.linkSpeed.takeIf { it > 0 }
+        }
+        val freq = wifiInfos.firstNotNullOfOrNull { info ->
+            info.frequency.takeIf { it > 0 }
+        } ?: matchedScanResult?.frequency?.takeIf { it > 0 }
+
+        val rssi = wifiInfos.firstNotNullOfOrNull { info ->
+            info.rssi.takeIf { it in -126..-1 }
+        } ?: matchedScanResult?.level ?: -60
+
         val signalLevel = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wifiManager != null) {
                 wifiManager.calculateSignalLevel(rssi).coerceIn(0, 4)
@@ -591,10 +677,42 @@ class SystemRepository(private val context: Context) {
                 WifiManager.calculateSignalLevel(rssi, 5).coerceIn(0, 4)
             }
         }.getOrDefault(3)
+
+        val wifiStandardLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && primaryWifiInfo != null) {
+            when (runCatching { primaryWifiInfo.wifiStandard }.getOrDefault(0)) {
+                ScanResult.WIFI_STANDARD_11BE -> "Wi-Fi 7 (802.11be)"
+                ScanResult.WIFI_STANDARD_11AX -> "Wi-Fi 6 (802.11ax)"
+                ScanResult.WIFI_STANDARD_11AC -> "Wi-Fi 5 (802.11ac)"
+                ScanResult.WIFI_STANDARD_11N -> "Wi-Fi 4 (802.11n)"
+                ScanResult.WIFI_STANDARD_LEGACY -> "Wi-Fi (802.11a/b/g)"
+                else -> null
+            }
+        } else null
+
+        val securitySummary = matchedScanResult?.capabilities?.uppercase()?.let { srCaps ->
+            when {
+                srCaps.contains("SAE") -> "Connected, WPA3 secured"
+                srCaps.contains("WPA2") -> "Connected, WPA2 secured"
+                srCaps.contains("WPA") || srCaps.contains("EAP") -> "Connected, WPA secured"
+                srCaps.contains("WEP") -> "Connected, WEP secured"
+                else -> "Connected, open network"
+            }
+        }
+
         val ipAddress = linkProps?.linkAddresses
             ?.mapNotNull { it.address as? Inet4Address }
             ?.firstOrNull()
             ?.hostAddress
+
+        val gatewayAddress = linkProps?.routes
+            ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
+            ?.gateway
+            ?.hostAddress
+
+        val dnsServersLabel = linkProps?.dnsServers
+            ?.mapNotNull { (it as? Inet4Address)?.hostAddress }
+            ?.takeIf { it.isNotEmpty() }
+            ?.joinToString(", ")
 
         return WifiConnectionDetails(
             isWifiEnabled = isEnabled,
@@ -603,7 +721,12 @@ class SystemRepository(private val context: Context) {
             linkSpeedMbps = linkSpeed,
             frequencyMhz = freq,
             signalLevel = signalLevel,
-            ipAddress = ipAddress
+            ipAddress = ipAddress,
+            bssid = activeBssid,
+            wifiStandardLabel = wifiStandardLabel,
+            gatewayAddress = gatewayAddress,
+            dnsServersLabel = dnsServersLabel,
+            securitySummary = securitySummary
         )
     }
 
@@ -1053,6 +1176,34 @@ class SystemRepository(private val context: Context) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+        }
+    }
+
+    fun performShutdown(): Boolean {
+        return runCatching {
+            val shutdownIntent = Intent("android.intent.action.ACTION_REQUEST_SHUTDOWN").apply {
+                putExtra("android.intent.extra.KEY_CONFIRM", false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(shutdownIntent)
+            true
+        }.getOrElse {
+            false
+        }
+    }
+
+    fun performReboot(reason: String? = null): Boolean {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                powerManager?.reboot(reason)
+            } else {
+                @Suppress("DEPRECATION")
+                powerManager?.reboot(reason)
+            }
+            true
+        }.getOrElse {
+            false
         }
     }
 

@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,29 +17,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,27 +39,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.ClipboardMode
-import com.example.model.ExplorerClipboard
 import com.example.model.ExplorerItem
 import com.example.model.ExplorerLocation
-import com.example.model.ExplorerSortBy
-import com.example.model.ExplorerViewMode
+import com.example.model.ExplorerStorageStatus
 import com.example.model.MountedSafFolder
 import com.example.model.SystemTelemetry
 import com.example.ui.theme.LocalWin11Colors
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Win11ExplorerHomeView(
     recentFiles: List<ExplorerItem>,
@@ -79,12 +63,21 @@ fun Win11ExplorerHomeView(
     onNavigate: (ExplorerLocation) -> Unit,
     onOpenMounted: (MountedSafFolder) -> Unit,
     onMountNew: () -> Unit,
-    onOpenItem: (ExplorerItem) -> Unit
+    onOpenItem: (ExplorerItem) -> Unit,
+    onOpenExternally: (ExplorerItem) -> Unit,
+    onCutItem: (ExplorerItem) -> Unit,
+    onCopyItem: (ExplorerItem) -> Unit,
+    onRenameItem: (ExplorerItem) -> Unit,
+    onShareItem: (ExplorerItem) -> Unit,
+    onDeleteItem: (ExplorerItem) -> Unit,
+    onCopyPath: (ExplorerItem) -> Unit,
+    onInspectProperties: (ExplorerItem) -> Unit
 ) {
     val winColors = LocalWin11Colors.current
     var frequentExpanded by remember { mutableStateOf(true) }
     var storageExpanded by remember { mutableStateOf(true) }
     var recentExpanded by remember { mutableStateOf(true) }
+    var recentMenuId by remember { mutableStateOf<String?>(null) }
 
     val quickFolders = remember {
         listOf(
@@ -105,7 +98,6 @@ fun Win11ExplorerHomeView(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Frequent folders (N) — Classic Windows 10 blue collapsible header with trailing line
         item {
             Win11SectionHeader(
                 title = "Frequent folders ($totalFrequentCount)",
@@ -208,7 +200,6 @@ fun Win11ExplorerHomeView(
             }
         }
 
-        // Device Storage compact link if no SAF folder is connected yet
         if (mountedFolders.isEmpty()) {
             item {
                 Row(
@@ -253,7 +244,7 @@ fun Win11ExplorerHomeView(
                             showSyncBadge = true
                         )
                         Text(
-                            text = "Connect real Android folder (Downloads, DCIM, Documents)",
+                            text = "Connect external or SD card folder via SAF",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                             color = winColors.textSecondary,
                             maxLines = 1,
@@ -264,7 +255,6 @@ fun Win11ExplorerHomeView(
             }
         }
 
-        // Recent files (N) — Classic Windows 10 clean single-column list with right-side location
         item {
             Spacer(modifier = Modifier.height(2.dp))
             Win11SectionHeader(
@@ -293,41 +283,68 @@ fun Win11ExplorerHomeView(
                         .orEmpty()
                     val locLabel = if (folderPart.isNotBlank()) "This PC\\$folderPart" else "This PC"
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenItem(file) }
-                            .padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.weight(1.3f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = { onOpenItem(file) },
+                                    onLongClick = { recentMenuId = file.id }
+                                )
+                                .padding(start = 16.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Win11FolderOrItemIcon(item = file, size = 18.dp)
+                            Row(
+                                modifier = Modifier.weight(1.3f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Win11ExplorerThumbnailOrIcon(item = file, size = 18.dp)
+                                Text(
+                                    text = file.name,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Normal
+                                    ),
+                                    color = winColors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Text(
-                                text = file.name,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
+                                text = locLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Normal
                                 ),
-                                color = winColors.textPrimary,
+                                color = winColors.textSecondary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(
-                            text = locLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Normal
-                            ),
-                            color = winColors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+
+                        Win11ExplorerItemContextMenu(
+                            expanded = recentMenuId == file.id,
+                            item = file,
+                            isSelected = false,
+                            isRecycleBin = false,
+                            hasClipboard = false,
+                            onDismiss = { recentMenuId = null },
+                            onOpen = { onOpenItem(file) },
+                            onOpenInNewTab = {},
+                            onOpenWith = { onOpenExternally(file) },
+                            onToggleSelect = { onOpenItem(file) },
+                            onCut = { onCutItem(file) },
+                            onCopy = { onCopyItem(file) },
+                            onPasteIntoFolder = {},
+                            onRename = { onRenameItem(file) },
+                            onShare = { onShareItem(file) },
+                            onDelete = { onDeleteItem(file) },
+                            onRestore = {},
+                            onCopyPath = { onCopyPath(file) },
+                            onProperties = { onInspectProperties(file) }
                         )
                     }
                 }
@@ -349,6 +366,8 @@ fun Win11ExplorerThisPcView(
     telemetry: SystemTelemetry,
     installedAppsCount: Int,
     mountedFolders: List<MountedSafFolder>,
+    storageStatus: ExplorerStorageStatus,
+    onRequestAllFilesAccess: () -> Unit,
     onNavigate: (ExplorerLocation) -> Unit,
     onOpenMounted: (MountedSafFolder) -> Unit,
     onMountNew: () -> Unit,
@@ -380,52 +399,97 @@ fun Win11ExplorerThisPcView(
 
         if (drivesExpanded) {
             item {
-                // Classic Windows 10 Horizontal Drive Tile with flat rectangular usage meter
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(winColors.explorerNavActive.copy(alpha = 0.22f))
+                        .border(1.dp, winColors.subtleBorder.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                         .clickable { onNavigate(ExplorerLocation.LocalFolder("", "Local Disk (C:)")) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("explorer_drive_c_card"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Win11DriveIcon(isOsDrive = true, size = 44.dp)
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "Local Disk (C:)",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Normal
-                            ),
-                            color = winColors.textPrimary
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(13.dp)
-                                .background(winColors.explorerDriveTrack)
-                                .border(0.5.dp, winColors.explorerAddressBorder, RoundedCornerShape(0.dp))
+                        Win11DriveIcon(isOsDrive = true, size = 44.dp)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Local Disk (C:)",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = winColors.textPrimary
+                                )
+                                Text(
+                                    text = if (storageStatus.isRealInternalRootActive) "Internal Storage" else "Sandbox",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                    color = if (storageStatus.isRealInternalRootActive) Color(0xFF28A745) else winColors.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(
+                                            if (storageStatus.isRealInternalRootActive) Color(0xFF28A745).copy(alpha = 0.14f)
+                                            else winColors.accent.copy(alpha = 0.14f)
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(diskProgress.coerceAtLeast(0.03f))
+                                    .fillMaxWidth()
                                     .height(13.dp)
-                                    .background(driveBarColor)
+                                    .background(winColors.explorerDriveTrack)
+                                    .border(0.5.dp, winColors.explorerAddressBorder, RoundedCornerShape(0.dp))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(diskProgress.coerceAtLeast(0.03f))
+                                        .height(13.dp)
+                                        .background(driveBarColor)
+                                )
+                            }
+                            Text(
+                                text = String.format(
+                                    Locale.getDefault(),
+                                    "%.1f GB free of %.0f GB  •  %s",
+                                    (telemetry.totalStorageGb - telemetry.usedStorageGb).coerceAtLeast(0f),
+                                    telemetry.totalStorageGb,
+                                    if (storageStatus.isRealInternalRootActive) storageStatus.rootDisplayPath
+                                    else "Grant All Files Access for real storage"
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                color = winColors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = String.format(
-                                Locale.getDefault(),
-                                "%.1f GB free of %.0f GB",
-                                (telemetry.totalStorageGb - telemetry.usedStorageGb).coerceAtLeast(0f),
-                                telemetry.totalStorageGb
-                            ),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = winColors.textSecondary
-                        )
+                    }
+
+                    if (!storageStatus.hasAllFilesAccess) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Button(
+                                onClick = onRequestAllFilesAccess,
+                                colors = ButtonDefaults.buttonColors(containerColor = winColors.accentSoft),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("explorer_grant_storage_access")
+                            ) {
+                                Text("Grant Internal Storage Access", fontSize = 11.5.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -522,415 +586,8 @@ fun Win11ExplorerThisPcView(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Win11ExplorerFolderItemsView(
-    items: List<ExplorerItem>,
-    selectedIds: Set<String>,
-    clipboard: ExplorerClipboard?,
-    viewMode: ExplorerViewMode,
-    sortBy: ExplorerSortBy,
-    sortAscending: Boolean,
-    isRecycleBin: Boolean,
-    onSetSortBy: (ExplorerSortBy) -> Unit,
-    onItemClick: (ExplorerItem) -> Unit,
-    onItemToggleSelect: (ExplorerItem) -> Unit,
-    onMountNew: () -> Unit
-) {
-    val winColors = LocalWin11Colors.current
-    val cutIds = remember(clipboard) {
-        if (clipboard?.mode == ClipboardMode.CUT) clipboard.items.map { it.id }.toSet() else emptySet()
-    }
-
-    if (items.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(winColors.explorerCanvas),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(24.dp)
-            ) {
-                if (isRecycleBin) {
-                    Win11RecycleBinIcon(size = 52.dp)
-                } else {
-                    Win11BadgedFolderIcon(variant = Win11FolderVariant.DEFAULT, size = 52.dp)
-                }
-                Text(
-                    text = if (isRecycleBin) "Recycle Bin is empty." else "This folder is empty.",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = winColors.textSecondary
-                )
-                if (!isRecycleBin) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(onClick = onMountNew)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = winColors.accent, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = "Use '+ New' to create files or Mount a device folder",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                            color = winColors.accent
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    when (viewMode) {
-        ExplorerViewMode.DETAILS -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(winColors.explorerCanvas)
-            ) {
-                // Authentic Windows 11 Details sortable table header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(32.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Spacer(modifier = Modifier.width(28.dp))
-                    SortableHeaderCell("Name", ExplorerSortBy.NAME, sortBy, sortAscending, onSetSortBy, Modifier.weight(1.7f))
-                    HeaderPipe()
-                    SortableHeaderCell("Date modified", ExplorerSortBy.DATE_MODIFIED, sortBy, sortAscending, onSetSortBy, Modifier.weight(1.05f))
-                    HeaderPipe()
-                    SortableHeaderCell("Size", ExplorerSortBy.SIZE, sortBy, sortAscending, onSetSortBy, Modifier.width(68.dp), alignEnd = true)
-                }
-                HorizontalDivider(color = winColors.subtleBorder)
-
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 4.dp)
-                ) {
-                    items(items, key = { it.id }) { item ->
-                        val isSelected = selectedIds.contains(item.id)
-                        val isCut = cutIds.contains(item.id)
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                .alpha(if (isCut) 0.48f else 1f)
-                                .background(if (isSelected) winColors.explorerNavActive else Color.Transparent)
-                                .then(
-                                    if (isSelected) Modifier.border(1.dp, winColors.accent.copy(alpha = 0.45f), RoundedCornerShape(0.dp))
-                                    else Modifier
-                                )
-                                .combinedClickable(
-                                    onClick = { onItemClick(item) },
-                                    onLongClick = { onItemToggleSelect(item) }
-                                )
-                                .padding(horizontal = 6.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
-                                contentDescription = "Select",
-                                tint = if (isSelected) winColors.accent else winColors.textSecondary.copy(alpha = 0.42f),
-                                modifier = Modifier
-                                    .size(17.dp)
-                                    .clickable { onItemToggleSelect(item) }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Win11FolderOrItemIcon(item = item, size = 20.dp)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = item.name,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                                color = winColors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1.7f)
-                            )
-                            Text(
-                                text = formatExplorerDate(item.lastModifiedMillis),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = winColors.textSecondary,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1.05f).padding(start = 6.dp)
-                            )
-                            Text(
-                                text = formatExplorerBytes(item.sizeBytes, item.isDirectory),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = winColors.textSecondary,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.width(68.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        ExplorerViewMode.LARGE_ICONS, ExplorerViewMode.TILES -> {
-            val cellMin = if (viewMode == ExplorerViewMode.LARGE_ICONS) 98.dp else 168.dp
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = cellMin),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(winColors.explorerCanvas),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(items, key = { it.id }) { item ->
-                    val isSelected = selectedIds.contains(item.id)
-                    val isCut = cutIds.contains(item.id)
-                    val shape = RoundedCornerShape(6.dp)
-
-                    if (viewMode == ExplorerViewMode.LARGE_ICONS) {
-                        Column(
-                            modifier = Modifier
-                                .alpha(if (isCut) 0.48f else 1f)
-                                .clip(shape)
-                                .background(if (isSelected) winColors.selectionFill else Color.Transparent)
-                                .then(if (isSelected) Modifier.border(1.dp, winColors.selectionBorder, shape) else Modifier)
-                                .combinedClickable(
-                                    onClick = { onItemClick(item) },
-                                    onLongClick = { onItemToggleSelect(item) }
-                                )
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Win11FolderOrItemIcon(item = item, size = 50.dp)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = item.name,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                color = winColors.textPrimary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .alpha(if (isCut) 0.48f else 1f)
-                                .clip(shape)
-                                .background(if (isSelected) winColors.selectionFill else winColors.explorerNavActive.copy(alpha = 0.4f))
-                                .then(if (isSelected) Modifier.border(1.dp, winColors.selectionBorder, shape) else Modifier)
-                                .combinedClickable(
-                                    onClick = { onItemClick(item) },
-                                    onLongClick = { onItemToggleSelect(item) }
-                                )
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Win11FolderOrItemIcon(item = item, size = 36.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                                    color = winColors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (item.isDirectory) "File folder" else formatExplorerBytes(item.sizeBytes, false),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                    color = winColors.textSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SortableHeaderCell(
-    label: String,
-    targetSort: ExplorerSortBy,
-    activeSort: ExplorerSortBy,
-    ascending: Boolean,
-    onSetSortBy: (ExplorerSortBy) -> Unit,
-    modifier: Modifier = Modifier,
-    alignEnd: Boolean = false
-) {
-    val winColors = LocalWin11Colors.current
-    val isActive = activeSort == targetSort
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .clickable { onSetSortBy(targetSort) }
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (alignEnd) Arrangement.End else Arrangement.Start
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.5.sp,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
-            ),
-            color = if (isActive) winColors.textPrimary else winColors.textSecondary,
-            maxLines = 1
-        )
-        if (isActive) {
-            Icon(
-                imageVector = if (ascending) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = if (ascending) "Ascending" else "Descending",
-                tint = winColors.accent,
-                modifier = Modifier.size(13.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun HeaderPipe() {
-    val winColors = LocalWin11Colors.current
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 2.dp)
-            .width(1.dp)
-            .height(14.dp)
-            .background(winColors.subtleBorder)
-    )
-}
-
-@Composable
-fun Win11ExplorerDetailsPane(
-    location: ExplorerLocation,
-    selectedItem: ExplorerItem?,
-    totalItems: Int,
-    onOpenSelected: (ExplorerItem) -> Unit,
-    onShareSelected: (ExplorerItem) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val winColors = LocalWin11Colors.current
-    var propertiesExpanded by remember { mutableStateOf(true) }
-
-    Column(
-        modifier = modifier
-            .background(winColors.explorerCanvas)
-            .verticalScroll(rememberScrollState())
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (selectedItem == null) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Win11LocationGlyph(location = location, size = 56.dp)
-                Text(
-                    text = location.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = winColors.textPrimary,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "$totalItems item${if (totalItems == 1) "" else "s"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = winColors.textSecondary
-                )
-            }
-            HorizontalDivider(color = winColors.subtleBorder)
-            Text(
-                text = "Select a file or folder (checkbox or long-press) to view its details and quick actions.",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = winColors.textSecondary
-            )
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Win11FolderOrItemIcon(item = selectedItem, size = 60.dp)
-                Text(
-                    text = selectedItem.name,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = winColors.textPrimary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(winColors.explorerNavActive)
-                        .clickable { onOpenSelected(selectedItem) }
-                        .padding(vertical = 7.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = winColors.accent, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Open", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), color = winColors.textPrimary)
-                }
-                if (!selectedItem.isDirectory) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(winColors.explorerNavActive)
-                            .clickable { onShareSelected(selectedItem) }
-                            .padding(vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, tint = winColors.textPrimary, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Share", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), color = winColors.textPrimary)
-                    }
-                }
-            }
-
-            HorizontalDivider(color = winColors.subtleBorder)
-
-            Win11SectionHeader(
-                title = "Properties",
-                expanded = propertiesExpanded,
-                onToggle = { propertiesExpanded = !propertiesExpanded }
-            )
-            AnimatedVisibility(visible = propertiesExpanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExplorerPropLine("Type", if (selectedItem.isDirectory) "File folder" else selectedItem.kind.name.lowercase().replaceFirstChar { it.uppercase() })
-                    ExplorerPropLine("Size", formatExplorerBytes(selectedItem.sizeBytes, selectedItem.isDirectory))
-                    ExplorerPropLine("Modified", formatExplorerDate(selectedItem.lastModifiedMillis))
-                    ExplorerPropLine("Location", location.title)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExplorerPropLine(label: String, value: String) {
-    val winColors = LocalWin11Colors.current
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), color = winColors.textSecondary)
-        Text(value, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), color = winColors.textPrimary)
-    }
-}
-
-@Composable
-private fun Win11SectionHeader(
+fun Win11SectionHeader(
     title: String,
     expanded: Boolean,
     onToggle: () -> Unit,

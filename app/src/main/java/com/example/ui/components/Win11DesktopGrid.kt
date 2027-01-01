@@ -173,12 +173,6 @@ fun Win11DesktopGrid(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .combinedClickable(
-                interactionSource = null,
-                indication = null,
-                onClick = onDesktopTap,
-                onLongClick = onDesktopLongPress
-            )
             .padding(horizontal = canvasPadH, vertical = canvasPadV)
             .testTag("desktop_canvas")
     ) {
@@ -285,6 +279,21 @@ fun Win11DesktopGrid(
                     .width(canvasWidth)
                     .height(canvasHeight)
             ) {
+                // Layer 0: Sibling empty desktop surface beneath shortcuts so long-pressing an icon
+                // never bubbles up to Desktop Options.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(0f)
+                        .combinedClickable(
+                            interactionSource = null,
+                            indication = null,
+                            onClick = onDesktopTap,
+                            onLongClick = onDesktopLongPress
+                        )
+                        .testTag("desktop_background_surface")
+                )
+
                 // Layer 1: Snap-to-grid drop target highlight when actively dragging a shortcut
                 Box(modifier = Modifier.fillMaxSize().zIndex(0.5f)) {
                     val activeTarget = hoveredCell

@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -75,7 +76,6 @@ import com.example.model.WallpaperOption
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
 import com.example.ui.components.SafeHomeChooserDialog
-import com.example.ui.components.ThisPcWindowContent
 import com.example.ui.components.UserFilesWindowContent
 import com.example.ui.components.Win11CalendarFlyout
 import com.example.ui.components.Win11ContextMenuDialog
@@ -97,7 +97,6 @@ import com.example.ui.components.Win11TaskViewFlyout
 import com.example.ui.components.Win11Taskbar
 import com.example.ui.components.Win11BatteryFlyout
 import com.example.ui.components.Win11SoundFlyout
-import com.example.ui.components.Win11TaskbarPanelSettingsContent
 import com.example.ui.components.Win11WifiFlyout
 import com.example.ui.components.Win11WidgetPickerDialog
 import com.example.ui.components.Win11WindowFrame
@@ -216,6 +215,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val allFilesAccessLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                explorerViewModel.onAppResumed()
+            }
+
+            val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                explorerViewModel.onAppResumed()
+            }
+
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
@@ -225,6 +236,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.refreshHomeLauncherStatus()
                             viewModel.refreshTelemetry()
                             viewModel.onResumeCheckInstallPermission()
+                            explorerViewModel.onAppResumed()
                         }
                         else -> Unit
                     }
@@ -432,6 +444,32 @@ class MainActivity : ComponentActivity() {
                     },
                     onMountDeviceFolder = { mountFolderLauncher.launch(null) },
                     onImportFile = { importFileLauncher.launch(arrayOf("*/*")) },
+                    onRequestAllFilesAccess = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val appIntent = Intent(
+                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            runCatching {
+                                allFilesAccessLauncher.launch(appIntent)
+                            }.onFailure {
+                                runCatching {
+                                    allFilesAccessLauncher.launch(
+                                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                    )
+                                }.onFailure {
+                                    viewModel.showToast("Tidak dapat membuka pengaturan izin akses semua file")
+                                }
+                            }
+                        } else {
+                            legacyStoragePermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                )
+                            )
+                        }
+                    },
                     onLaunchSystemHomeRole = {
                         viewModel.dismissSafeHomeDialog()
                         val roleIntent = viewModel.createHomeRoleRequestIntent()
@@ -514,6 +552,7 @@ private fun Win11DesktopRoot(
     onPickUserAvatar: () -> Unit,
     onMountDeviceFolder: () -> Unit,
     onImportFile: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
     onLaunchSystemHomeRole: () -> Unit,
     onRequestUnknownSourcesPermission: () -> Unit,
     onRequestLocationPermission: () -> Unit,
@@ -568,12 +607,16 @@ private fun Win11DesktopRoot(
         }
     }
 
+    fun openThisPcInExplorer() {
+        explorerViewModel.openLocationInActiveOrNewTab(ExplorerLocation.ThisPc)
+        viewModel.openWindow(DesktopWindowType.FILE_EXPLORER)
+    }
+
     fun handleOpenShortcut(shortcut: DesktopShortcut) {
         when (shortcut.kind) {
             ShortcutKind.THIS_PC -> {
-                explorerViewModel.openLocationInActiveOrNewTab(ExplorerLocation.ThisPc)
                 viewModel.selectShortcut(shortcut.id)
-                viewModel.openWindow(DesktopWindowType.FILE_EXPLORER)
+                openThisPcInExplorer()
             }
             ShortcutKind.USER_FILES -> {
                 explorerViewModel.openLocationInActiveOrNewTab(ExplorerLocation.Home)
@@ -734,9 +777,16 @@ private fun Win11DesktopRoot(
                                 onSearchChange = { explorerViewModel.updateSearchQuery(it) },
                                 onSetViewMode = { explorerViewModel.setViewMode(it) },
                                 onSetSortBy = { explorerViewModel.setSortBy(it) },
+                                onSetSortDirection = { explorerViewModel.setSortDirection(it) },
                                 onToggleDetailsPane = { explorerViewModel.toggleDetailsPane() },
+                                onToggleHiddenFiles = { explorerViewModel.toggleHiddenFiles() },
+                                onToggleCompactView = { explorerViewModel.toggleCompactView() },
+                                onToggleItemCheckBoxes = { explorerViewModel.toggleItemCheckBoxes() },
                                 onItemClick = { explorerViewModel.openItem(it) },
+                                onOpenInNewTab = { explorerViewModel.openFolderInNewTab(it) },
                                 onItemToggleSelect = { explorerViewModel.toggleItemSelection(it.id) },
+                                onSelectAll = { explorerViewModel.selectAllItems() },
+                                onInvertSelection = { explorerViewModel.invertSelection() },
                                 onClearSelection = { explorerViewModel.clearSelection() },
                                 onCreateFolder = { explorerViewModel.createNewFolder(it) },
                                 onCreateTextFile = { explorerViewModel.createNewTextFile(it) },
@@ -744,14 +794,23 @@ private fun Win11DesktopRoot(
                                 onMountDeviceFolder = onMountDeviceFolder,
                                 onOpenMountedFolder = { explorerViewModel.openMountedSafFolder(it) },
                                 onUnmountSafFolder = { explorerViewModel.unmountSafFolder(it) },
-                                onRenameSelected = { explorerViewModel.renameSelectedItem(it) },
+                                onRequestAllFilesAccess = onRequestAllFilesAccess,
+                                onRenameItem = { item, newName -> explorerViewModel.renameItem(item, newName) },
                                 onCopySelected = { explorerViewModel.copySelected() },
                                 onCutSelected = { explorerViewModel.cutSelected() },
+                                onCopySingle = { explorerViewModel.copyItems(listOf(it)) },
+                                onCutSingle = { explorerViewModel.cutItems(listOf(it)) },
                                 onPaste = { explorerViewModel.pasteClipboard() },
+                                onPasteIntoFolder = { explorerViewModel.pasteIntoFolderItem(it) },
                                 onDeleteSelected = { explorerViewModel.deleteSelected() },
+                                onDeleteSingle = { explorerViewModel.deleteItems(listOf(it)) },
                                 onRestoreSelected = { explorerViewModel.restoreSelectedFromTrash() },
+                                onRestoreSingle = { explorerViewModel.restoreItemsFromTrash(listOf(it)) },
                                 onEmptyTrash = { explorerViewModel.emptyRecycleBin() },
                                 onShareItem = { explorerViewModel.shareItem(it) },
+                                onCopyPath = { explorerViewModel.copyPathToClipboard(it) },
+                                onInspectProperties = { explorerViewModel.inspectProperties(it) },
+                                onDismissProperties = { explorerViewModel.dismissProperties() },
                                 onOpenAppManager = {
                                     viewModel.openSettingsWindow(
                                         section = Win11SettingsSection.APPS,
@@ -772,16 +831,7 @@ private fun Win11DesktopRoot(
                                 onDismissPreview = { explorerViewModel.dismissPreview() },
                                 showEmbeddedTabStrip = false
                             )
-                            DesktopWindowType.THIS_PC -> ThisPcWindowContent(
-                                telemetry = state.telemetry,
-                                installedAppsCount = state.installedApps.size,
-                                onOpenStorageSettings = { viewModel.openStorageSettings() },
-                                onOpenSystemSettings = { viewModel.openSystemSettings() },
-                                onOpenUserFiles = {
-                                    explorerViewModel.openLocationInActiveOrNewTab(ExplorerLocation.Home)
-                                    viewModel.openWindow(DesktopWindowType.FILE_EXPLORER)
-                                }
-                            )
+                            DesktopWindowType.THIS_PC -> Unit
                             DesktopWindowType.USER_FILES -> UserFilesWindowContent(
                                 onOpenMimeCategory = { viewModel.openDocumentFolder(it) },
                                 onOpenStorageSettings = { viewModel.openStorageSettings() }
@@ -796,6 +846,7 @@ private fun Win11DesktopRoot(
                                 installedApps = state.installedApps,
                                 workProfileStatus = state.workProfileStatus,
                                 environmentInfo = state.settingsEnvironmentInfo,
+                                wifiScanState = wifiScanState,
                                 currentTimeMillis = state.currentTimeMillis,
                                 onSelectSection = { viewModel.selectSettingsSection(it) },
                                 onNavigateSubPage = { viewModel.navigateToSettingsSubPage(it) },
@@ -813,7 +864,6 @@ private fun Win11DesktopRoot(
                                 onSetDarkTheme = { viewModel.setDarkTheme(it) },
                                 onSelectWallpaper = { viewModel.setWallpaper(it) },
                                 onPickCustomWallpaper = onPickCustomWallpaper,
-                                onOpenTaskbarSettings = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) },
                                 onOpenWidgetPicker = { viewModel.openWidgetPicker() },
                                 onOpenDesktopLayout = { viewModel.openDesktopLayoutDialog() },
                                 onRestoreDefaults = { viewModel.restoreDefaultShortcuts() },
@@ -882,12 +932,7 @@ private fun Win11DesktopRoot(
                                 onClearUpdateCache = { viewModel.clearUpdateCache() },
                                 onSetNearbySharingMode = { viewModel.setNearbySharingMode(it) },
                                 onToggleWifiOrPanel = { viewModel.toggleWifiOrOpenPanel() },
-                                onShowMessage = { viewModel.showToast(it) }
-                            )
-                            DesktopWindowType.TASKBAR_PANEL_SETTINGS -> Win11TaskbarPanelSettingsContent(
-                                preferences = prefs,
-                                onSetHideStatusBar = { viewModel.setHideSystemStatusBar(it) },
-                                onSetHideNavBar = { viewModel.setHideSystemNavBar(it) },
+                                onShowMessage = { viewModel.showToast(it) },
                                 onSetTaskbarAlignment = { viewModel.setTaskbarAlignment(it) },
                                 onSetTaskbarHeightDp = { viewModel.setTaskbarHeightDp(it) },
                                 onSetTaskbarStyle = { viewModel.setTaskbarStyle(it) },
@@ -906,11 +951,12 @@ private fun Win11DesktopRoot(
                                 onSetShowTrayBatteryPercent = { viewModel.setShowTrayBatteryPercent(it) },
                                 onSetShowTrayClock = { viewModel.setShowTrayClock(it) },
                                 onSetShowTrayDate = { viewModel.setShowTrayDate(it) },
-                                onSetShowTrayNotificationDot = { viewModel.setShowTrayNotificationDot(it) },
-                                onSet24HourClock = { viewModel.setUse24HourClock(it) },
-                                onSetShowSeconds = { viewModel.setShowSecondsInClock(it) },
                                 onSetShowDesktopButton = { viewModel.setShowDesktopButtonInTaskbar(it) },
-                                onResetTaskbarDefaults = { viewModel.resetTaskbarSettingsToDefault() }
+                                onResetTaskbarDefaults = { viewModel.resetTaskbarSettingsToDefault() },
+                                onOpenWifiPanel = { viewModel.openWifiPanel() },
+                                onStartWifiScan = { viewModel.startWifiScan() },
+                                onStopWifiScan = { viewModel.stopWifiScan() },
+                                onRequestLocationPermission = onRequestLocationPermission
                             )
                         }
                     }
@@ -963,7 +1009,13 @@ private fun Win11DesktopRoot(
                             viewModel.openWindow(DesktopWindowType.FILE_EXPLORER)
                             explorerViewModel.openItem(file)
                         },
-                        onOpenWindow = { viewModel.openWindow(it) },
+                        onOpenWindow = { type ->
+                            if (type == DesktopWindowType.THIS_PC) {
+                                openThisPcInExplorer()
+                            } else {
+                                viewModel.openWindow(type)
+                            }
+                        },
                         onRetract = { viewModel.closeAllPanels() },
                         onTogglePowerMenu = { viewModel.togglePowerMenu() },
                         onLockClick = { viewModel.lockScreen() },
@@ -989,7 +1041,11 @@ private fun Win11DesktopRoot(
                         onPickAvatarClick = onPickUserAvatar,
                         onClearAvatarClick = { viewModel.setUserAvatarUri(null) },
                         onOpenSystemAccounts = { viewModel.openAndroidAccountsSettings() },
-                        onSignOutClick = { viewModel.signOutUser() }
+                        onSignOutClick = { viewModel.signOutUser() },
+                        onShutdownClick = { viewModel.performShutdown() },
+                        onRestartClick = { viewModel.performRestart() },
+                        onRecoveryClick = { viewModel.performRecoveryReboot() },
+                        onBootloaderClick = { viewModel.performBootloaderReboot() }
                     )
                 }
 
@@ -1012,7 +1068,12 @@ private fun Win11DesktopRoot(
                         selectedWallpaper = prefs.wallpaperOption,
                         onWifiToggleClick = { viewModel.toggleWifiOrOpenPanel() },
                         onWifiPanelClick = { viewModel.openWifiPanel() },
-                        onWifiSettingsClick = { viewModel.openWifiSettings() },
+                        onWifiSettingsClick = {
+                            viewModel.openSettingsWindow(
+                                section = Win11SettingsSection.NETWORK,
+                                subPage = Win11SettingsSubPage.NET_WIFI
+                            )
+                        },
                         onStartWifiScan = { viewModel.startWifiScan() },
                         onStopWifiScan = { viewModel.stopWifiScan() },
                         onRequestLocationPermission = onRequestLocationPermission,
@@ -1059,7 +1120,12 @@ private fun Win11DesktopRoot(
                         onRequestWriteBrightness = { viewModel.openWriteSettingsPermission() },
                         onSoundSettingsClick = { viewModel.openSoundSettings() },
                         onBatteryClick = { viewModel.openBatterySettings() },
-                        onOpenTaskbarSettings = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) }
+                        onOpenTaskbarSettings = {
+                            viewModel.openSettingsWindow(
+                                section = Win11SettingsSection.PERSONALIZATION,
+                                subPage = Win11SettingsSubPage.PERS_TASKBAR
+                            )
+                        }
                     )
                 }
 
@@ -1082,7 +1148,12 @@ private fun Win11DesktopRoot(
                         onRequestLocationPermission = onRequestLocationPermission,
                         onOpenLocationSettings = { viewModel.openLocationSettings() },
                         onOpenWifiPanel = { viewModel.openWifiPanel() },
-                        onOpenWifiSettings = { viewModel.openWifiSettings() }
+                        onOpenWifiSettings = {
+                            viewModel.openSettingsWindow(
+                                section = Win11SettingsSection.NETWORK,
+                                subPage = Win11SettingsSubPage.NET_WIFI
+                            )
+                        }
                     )
                 }
 
@@ -1137,7 +1208,7 @@ private fun Win11DesktopRoot(
                         currentTimeMillis = state.currentTimeMillis,
                         telemetry = state.telemetry,
                         githubUpdateState = state.githubUpdateState,
-                        onOpenThisPc = { viewModel.openWindow(DesktopWindowType.THIS_PC) },
+                        onOpenThisPc = { openThisPcInExplorer() },
                         onOpenUpdateSettings = { viewModel.openSettingsWindow(Win11SettingsSection.WINDOWS_UPDATE) }
                     )
                 }
@@ -1185,9 +1256,19 @@ private fun Win11DesktopRoot(
                             viewModel.refreshInstalledApps()
                             viewModel.closeAllPanels()
                         },
-                        onOpenPersonalize = { viewModel.openWindow(DesktopWindowType.SETTINGS_PERSONALIZE) },
-                        onOpenTaskbarSettings = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) },
-                        onOpenWifiSettings = { viewModel.openWifiSettings() }
+                        onOpenPersonalize = { viewModel.openSettingsWindow(Win11SettingsSection.PERSONALIZATION) },
+                        onOpenTaskbarSettings = {
+                            viewModel.openSettingsWindow(
+                                section = Win11SettingsSection.PERSONALIZATION,
+                                subPage = Win11SettingsSubPage.PERS_TASKBAR
+                            )
+                        },
+                        onOpenWifiSettings = {
+                            viewModel.openSettingsWindow(
+                                section = Win11SettingsSection.NETWORK,
+                                subPage = Win11SettingsSubPage.NET_WIFI
+                            )
+                        }
                     )
                 }
             }
@@ -1217,7 +1298,12 @@ private fun Win11DesktopRoot(
                 onPinnedAppClick = { viewModel.launchApp(it) },
                 onPinnedAppLongPress = { viewModel.showAppContextMenu(it) },
                 onWindowTaskbarClick = { viewModel.focusOrToggleWindowFromTaskbar(it) },
-                onTaskbarLongClick = { viewModel.openWindow(DesktopWindowType.TASKBAR_PANEL_SETTINGS) },
+                onTaskbarLongClick = {
+                    viewModel.openSettingsWindow(
+                        section = Win11SettingsSection.PERSONALIZATION,
+                        subPage = Win11SettingsSubPage.PERS_TASKBAR
+                    )
+                },
                 hasNotificationBadge = state.githubUpdateState.status == GitHubUpdateStatus.UPDATE_AVAILABLE
             )
         }

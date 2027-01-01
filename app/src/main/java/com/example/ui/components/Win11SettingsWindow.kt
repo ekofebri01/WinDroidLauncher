@@ -132,7 +132,12 @@ import com.example.model.NearbySharingMode
 import com.example.model.RingerModeOption
 import com.example.model.SettingsEnvironmentInfo
 import com.example.model.SystemTelemetry
+import com.example.model.TaskbarAlignment
+import com.example.model.TaskbarIconSize
+import com.example.model.TaskbarSearchMode
+import com.example.model.TaskbarStyle
 import com.example.model.WallpaperOption
+import com.example.model.WifiScanState
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
 import com.example.model.WorkProfileStatus
@@ -237,6 +242,7 @@ fun Win11SettingsWindow(
     installedApps: List<InstalledApp> = emptyList(),
     workProfileStatus: WorkProfileStatus = WorkProfileStatus(),
     environmentInfo: SettingsEnvironmentInfo = SettingsEnvironmentInfo(),
+    wifiScanState: WifiScanState = WifiScanState(),
     currentTimeMillis: Long = System.currentTimeMillis(),
     onSelectSection: (Win11SettingsSection) -> Unit,
     onNavigateSubPage: (Win11SettingsSubPage) -> Unit,
@@ -254,7 +260,6 @@ fun Win11SettingsWindow(
     onSetDarkTheme: (Boolean) -> Unit,
     onSelectWallpaper: (WallpaperOption) -> Unit,
     onPickCustomWallpaper: () -> Unit,
-    onOpenTaskbarSettings: () -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onOpenDesktopLayout: () -> Unit,
     onRestoreDefaults: () -> Unit,
@@ -317,7 +322,31 @@ fun Win11SettingsWindow(
     onClearUpdateCache: () -> Unit = {},
     onSetNearbySharingMode: (NearbySharingMode) -> Unit = {},
     onToggleWifiOrPanel: () -> Unit = {},
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    onSetTaskbarAlignment: (TaskbarAlignment) -> Unit = {},
+    onSetTaskbarHeightDp: (Int) -> Unit = {},
+    onSetTaskbarStyle: (TaskbarStyle) -> Unit = {},
+    onSetTaskbarIconSize: (TaskbarIconSize) -> Unit = {},
+    onSetTaskbarOpacity: (Float) -> Unit = {},
+    onSetTaskbarShowDivider: (Boolean) -> Unit = {},
+    onSetTaskbarShowActiveIndicator: (Boolean) -> Unit = {},
+    onSetTaskbarSearchMode: (TaskbarSearchMode) -> Unit = {},
+    onSetShowTaskView: (Boolean) -> Unit = {},
+    onSetShowFileExplorer: (Boolean) -> Unit = {},
+    onSetShowPinnedApps: (Boolean) -> Unit = {},
+    onSetShowHiddenTray: (Boolean) -> Unit = {},
+    onSetShowTrayNetwork: (Boolean) -> Unit = {},
+    onSetShowTrayVolume: (Boolean) -> Unit = {},
+    onSetShowTrayBattery: (Boolean) -> Unit = {},
+    onSetShowTrayBatteryPercent: (Boolean) -> Unit = {},
+    onSetShowTrayClock: (Boolean) -> Unit = {},
+    onSetShowTrayDate: (Boolean) -> Unit = {},
+    onSetShowDesktopButton: (Boolean) -> Unit = {},
+    onResetTaskbarDefaults: () -> Unit = {},
+    onOpenWifiPanel: () -> Unit = {},
+    onStartWifiScan: () -> Unit = {},
+    onStopWifiScan: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {}
 ) {
     val winColors = LocalWin11Colors.current
     var searchQuery by remember { mutableStateOf("") }
@@ -695,10 +724,23 @@ fun Win11SettingsWindow(
                     id = "pers_taskbar",
                     section = Win11SettingsSection.PERSONALIZATION,
                     title = "Taskbar",
-                    subtitle = "Alignment, search bar, tray icons & taskbar style",
+                    subtitle = "${preferences.taskbarStyle.label} • ${preferences.taskbarAlignment.label} • ${preferences.taskbarHeightDp} dp",
                     icon = Icons.Rounded.ViewWeek,
-                    keywords = "taskbar dock alignment search system tray",
-                    onClick = onOpenTaskbarSettings
+                    keywords = "taskbar dock alignment search system tray height navbar fullscreen",
+                    badge = "${preferences.taskbarHeightDp} dp",
+                    onClick = { goToSubPage(Win11SettingsSubPage.PERS_TASKBAR) }
+                )
+            )
+            add(
+                Win11SettingsEntry(
+                    id = "pers_taskbar_tray",
+                    section = Win11SettingsSection.PERSONALIZATION,
+                    title = "System tray icons",
+                    subtitle = "Personalization > Taskbar • Network, battery, volume, clock & overflow",
+                    icon = Icons.Rounded.Tune,
+                    keywords = "tray clock date battery network volume seconds hidden icons",
+                    searchOnly = true,
+                    onClick = { goToSubPage(Win11SettingsSubPage.PERS_TASKBAR) }
                 )
             )
             add(
@@ -1270,6 +1312,7 @@ fun Win11SettingsWindow(
                     isWide = isWide,
                     telemetry = telemetry,
                     environmentInfo = environmentInfo,
+                    wifiScanState = wifiScanState,
                     onToggleDrawer = { isDrawerOpen = !isDrawerOpen },
                     onNavigateSubPage = onNavigateSubPage,
                     onOpenBluetoothSettings = onOpenBluetoothSettings,
@@ -1277,11 +1320,51 @@ fun Win11SettingsWindow(
                     onOpenInputKeyboardSettings = onOpenInputKeyboardSettings,
                     onOpenSystemSettings = onOpenSystemSettings,
                     onToggleWifiOrPanel = onToggleWifiOrPanel,
+                    onOpenWifiPanel = onOpenWifiPanel,
                     onOpenWifiSettings = onOpenWifiSettings,
+                    onStartWifiScan = onStartWifiScan,
+                    onStopWifiScan = onStopWifiScan,
+                    onRequestLocationPermission = onRequestLocationPermission,
+                    onOpenLocationSettings = onOpenLocationSettings,
                     onOpenCellularNetworkSettings = onOpenCellularNetworkSettings,
                     onOpenAirplaneModeSettings = onOpenAirplaneModeSettings,
                     onOpenHotspotTetheringSettings = onOpenHotspotTetheringSettings,
                     onOpenVpnSettings = onOpenVpnSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            } else if (!isSearching && activeSubPage == Win11SettingsSubPage.PERS_TASKBAR) {
+                Win11TaskbarSubPage(
+                    isWide = isWide,
+                    preferences = preferences,
+                    onToggleDrawer = { isDrawerOpen = !isDrawerOpen },
+                    onNavigateSubPage = onNavigateSubPage,
+                    onSetHideStatusBar = onSetHideStatusBar,
+                    onSetHideNavBar = onSetHideNavBar,
+                    onSetTaskbarAlignment = onSetTaskbarAlignment,
+                    onSetTaskbarHeightDp = onSetTaskbarHeightDp,
+                    onSetTaskbarStyle = onSetTaskbarStyle,
+                    onSetTaskbarIconSize = onSetTaskbarIconSize,
+                    onSetTaskbarOpacity = onSetTaskbarOpacity,
+                    onSetTaskbarShowDivider = onSetTaskbarShowDivider,
+                    onSetTaskbarShowActiveIndicator = onSetTaskbarShowActiveIndicator,
+                    onSetTaskbarSearchMode = onSetTaskbarSearchMode,
+                    onSetShowTaskView = onSetShowTaskView,
+                    onSetShowFileExplorer = onSetShowFileExplorer,
+                    onSetShowPinnedApps = onSetShowPinnedApps,
+                    onSetShowHiddenTray = onSetShowHiddenTray,
+                    onSetShowTrayNetwork = onSetShowTrayNetwork,
+                    onSetShowTrayVolume = onSetShowTrayVolume,
+                    onSetShowTrayBattery = onSetShowTrayBattery,
+                    onSetShowTrayBatteryPercent = onSetShowTrayBatteryPercent,
+                    onSetShowTrayClock = onSetShowTrayClock,
+                    onSetShowTrayDate = onSetShowTrayDate,
+                    onSetShowTrayNotificationDot = onSetShowTrayNotificationDot,
+                    onSet24HourClock = onSet24HourClock,
+                    onSetShowSeconds = onSetShowSeconds,
+                    onSetShowDesktopButton = onSetShowDesktopButton,
+                    onResetTaskbarDefaults = onResetTaskbarDefaults,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()

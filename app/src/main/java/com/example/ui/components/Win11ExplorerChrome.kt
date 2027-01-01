@@ -842,7 +842,13 @@ fun Win11ExplorerStatusBar(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = viewMode.label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                color = winColors.textSecondary,
+                maxLines = 1
+            )
             StatusViewToggleBtn(
                 active = viewMode == ExplorerViewMode.DETAILS,
                 icon = Icons.AutoMirrored.Rounded.ViewList,

@@ -34,6 +34,7 @@ private enum class ExplorerDialogMode {
     NONE,
     NEW_FOLDER,
     NEW_FILE,
+    NEW_MARKDOWN,
     RENAME
 }
 
@@ -53,9 +54,16 @@ fun Win11FileExplorerContent(
     onSearchChange: (String) -> Unit,
     onSetViewMode: (ExplorerViewMode) -> Unit,
     onSetSortBy: (ExplorerSortBy) -> Unit,
+    onSetSortDirection: (Boolean) -> Unit,
     onToggleDetailsPane: () -> Unit,
+    onToggleHiddenFiles: () -> Unit,
+    onToggleCompactView: () -> Unit,
+    onToggleItemCheckBoxes: () -> Unit,
     onItemClick: (ExplorerItem) -> Unit,
+    onOpenInNewTab: (ExplorerItem) -> Unit,
     onItemToggleSelect: (ExplorerItem) -> Unit,
+    onSelectAll: () -> Unit,
+    onInvertSelection: () -> Unit,
     onClearSelection: () -> Unit,
     onCreateFolder: (String) -> Unit,
     onCreateTextFile: (String) -> Unit,
@@ -63,14 +71,23 @@ fun Win11FileExplorerContent(
     onMountDeviceFolder: () -> Unit,
     onOpenMountedFolder: (MountedSafFolder) -> Unit,
     onUnmountSafFolder: (String) -> Unit,
-    onRenameSelected: (String) -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
+    onRenameItem: (ExplorerItem, String) -> Unit,
     onCopySelected: () -> Unit,
     onCutSelected: () -> Unit,
+    onCopySingle: (ExplorerItem) -> Unit,
+    onCutSingle: (ExplorerItem) -> Unit,
     onPaste: () -> Unit,
+    onPasteIntoFolder: (ExplorerItem) -> Unit,
     onDeleteSelected: () -> Unit,
+    onDeleteSingle: (ExplorerItem) -> Unit,
     onRestoreSelected: () -> Unit,
+    onRestoreSingle: (ExplorerItem) -> Unit,
     onEmptyTrash: () -> Unit,
     onShareItem: (ExplorerItem) -> Unit,
+    onCopyPath: (ExplorerItem?) -> Unit,
+    onInspectProperties: (ExplorerItem?) -> Unit,
+    onDismissProperties: () -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenSystemStorage: () -> Unit,
     onSavePreviewText: (String) -> Unit,
@@ -90,8 +107,8 @@ fun Win11FileExplorerContent(
     }
 
     var dialogMode by remember { mutableStateOf(ExplorerDialogMode.NONE) }
+    var renameTargetItem by remember { mutableStateOf<ExplorerItem?>(null) }
     var showNavDrawerCompact by remember { mutableStateOf(false) }
-    var activeRibbonTab by remember { mutableStateOf(ExplorerRibbonTab.NONE) }
 
     Column(
         modifier = Modifier
@@ -99,7 +116,6 @@ fun Win11FileExplorerContent(
             .background(winColors.explorerCanvas)
             .testTag("win11_file_explorer")
     ) {
-        // Fallback embedded tab strip when not hosted inside Win11WindowFrame customTitleBar
         if (showEmbeddedTabStrip) {
             Win11ExplorerTabStrip(
                 tabs = state.tabs,
@@ -112,10 +128,8 @@ fun Win11FileExplorerContent(
             )
         }
 
-        // 1. Classic Windows 10 Ribbon Bar (File / Home / Share / View — collapsed by default)
-        Win11ExplorerRibbonBar(
-            activeTab = activeRibbonTab,
-            onSelectTab = { activeRibbonTab = it },
+        // 1. Always-visible Windows 11 Command Bar
+        Win11ExplorerCommandBar(
             location = location,
             hasSelection = selectedItems.isNotEmpty(),
             singleSelected = selectedItems.size == 1,
@@ -126,23 +140,40 @@ fun Win11FileExplorerContent(
             sortAscending = state.sortAscending,
             viewMode = state.viewMode,
             showDetailsPane = state.showDetailsPane,
+            showHiddenFiles = state.showHiddenFiles,
+            compactView = state.compactView,
+            showItemCheckBoxes = state.showItemCheckBoxes,
             onNewFolder = { dialogMode = ExplorerDialogMode.NEW_FOLDER },
             onNewTextFile = { dialogMode = ExplorerDialogMode.NEW_FILE },
+            onNewMarkdownFile = { dialogMode = ExplorerDialogMode.NEW_MARKDOWN },
             onImportFile = onImportFile,
             onMountDeviceFolder = onMountDeviceFolder,
             onOpenSelected = { selectedItems.firstOrNull()?.let(onItemClick) },
             onCut = onCutSelected,
             onCopy = onCopySelected,
             onPaste = onPaste,
-            onRename = { dialogMode = ExplorerDialogMode.RENAME },
+            onRename = {
+                renameTargetItem = selectedItems.firstOrNull()
+                if (renameTargetItem != null) {
+                    dialogMode = ExplorerDialogMode.RENAME
+                }
+            },
             onShare = { selectedItems.firstOrNull()?.let(onShareItem) },
             onDelete = onDeleteSelected,
             onRestore = onRestoreSelected,
             onEmptyTrash = onEmptyTrash,
             onSetSortBy = onSetSortBy,
+            onSetSortDirection = onSetSortDirection,
             onSetViewMode = onSetViewMode,
             onToggleDetailsPane = onToggleDetailsPane,
+            onToggleHiddenFiles = onToggleHiddenFiles,
+            onToggleCompactView = onToggleCompactView,
+            onToggleItemCheckBoxes = onToggleItemCheckBoxes,
+            onSelectAll = onSelectAll,
+            onInvertSelection = onInvertSelection,
             onClearSelection = onClearSelection,
+            onCopyPath = { onCopyPath(selectedItems.firstOrNull()) },
+            onOpenProperties = { onInspectProperties(selectedItems.firstOrNull()) },
             onRefresh = onRefresh
         )
 
@@ -205,12 +236,25 @@ fun Win11FileExplorerContent(
                             onNavigate = onNavigate,
                             onOpenMounted = onOpenMountedFolder,
                             onMountNew = onMountDeviceFolder,
-                            onOpenItem = onItemClick
+                            onOpenItem = onItemClick,
+                            onOpenExternally = onOpenPreviewExternally,
+                            onCutItem = onCutSingle,
+                            onCopyItem = onCopySingle,
+                            onRenameItem = { item ->
+                                renameTargetItem = item
+                                dialogMode = ExplorerDialogMode.RENAME
+                            },
+                            onShareItem = onShareItem,
+                            onDeleteItem = onDeleteSingle,
+                            onCopyPath = { item -> onCopyPath(item) },
+                            onInspectProperties = { item -> onInspectProperties(item) }
                         )
                         ExplorerLocation.ThisPc -> Win11ExplorerThisPcView(
                             telemetry = telemetry,
                             installedAppsCount = installedAppsCount,
                             mountedFolders = state.mountedSafFolders,
+                            storageStatus = state.storageStatus,
+                            onRequestAllFilesAccess = onRequestAllFilesAccess,
                             onNavigate = onNavigate,
                             onOpenMounted = onOpenMountedFolder,
                             onMountNew = onMountDeviceFolder,
@@ -218,21 +262,50 @@ fun Win11FileExplorerContent(
                             onOpenSystemStorage = onOpenSystemStorage
                         )
                         else -> Win11ExplorerFolderItemsView(
+                            location = location,
                             items = state.currentItems,
                             selectedIds = state.selectedIds,
                             clipboard = state.clipboard,
                             viewMode = state.viewMode,
                             sortBy = state.sortBy,
                             sortAscending = state.sortAscending,
-                            isRecycleBin = location == ExplorerLocation.RecycleBin,
+                            compactView = state.compactView,
+                            showHiddenFiles = state.showHiddenFiles,
+                            showItemCheckBoxes = state.showItemCheckBoxes,
+                            storageStatus = state.storageStatus,
+                            onRequestAllFilesAccess = onRequestAllFilesAccess,
                             onSetSortBy = onSetSortBy,
+                            onSetSortDirection = onSetSortDirection,
+                            onSetViewMode = onSetViewMode,
+                            onToggleCompactView = onToggleCompactView,
+                            onToggleHiddenFiles = onToggleHiddenFiles,
                             onItemClick = onItemClick,
                             onItemToggleSelect = onItemToggleSelect,
+                            onClearSelection = onClearSelection,
+                            onSelectAll = onSelectAll,
+                            onOpenInNewTab = onOpenInNewTab,
+                            onOpenExternally = onOpenPreviewExternally,
+                            onCutItem = onCutSingle,
+                            onCopyItem = onCopySingle,
+                            onPaste = onPaste,
+                            onPasteIntoFolder = onPasteIntoFolder,
+                            onRenameItem = { item ->
+                                renameTargetItem = item
+                                dialogMode = ExplorerDialogMode.RENAME
+                            },
+                            onShareItem = onShareItem,
+                            onDeleteItem = onDeleteSingle,
+                            onRestoreItem = onRestoreSingle,
+                            onEmptyTrash = onEmptyTrash,
+                            onCopyPath = onCopyPath,
+                            onInspectProperties = onInspectProperties,
+                            onNewFolder = { dialogMode = ExplorerDialogMode.NEW_FOLDER },
+                            onNewTextFile = { dialogMode = ExplorerDialogMode.NEW_FILE },
+                            onRefresh = onRefresh,
                             onMountNew = onMountDeviceFolder
                         )
                     }
 
-                    // Compact Drawer Overlay on Narrow / Portrait Phone Screens
                     if (!showPermanentNav && showNavDrawerCompact) {
                         Box(
                             modifier = Modifier
@@ -295,7 +368,6 @@ fun Win11FileExplorerContent(
         )
     }
 
-    // Dialogs & Previews
     when (dialogMode) {
         ExplorerDialogMode.NEW_FOLDER -> ExplorerNameInputDialog(
             title = "New Folder",
@@ -319,21 +391,46 @@ fun Win11FileExplorerContent(
                 dialogMode = ExplorerDialogMode.NONE
             }
         )
+        ExplorerDialogMode.NEW_MARKDOWN -> ExplorerNameInputDialog(
+            title = "New Markdown Note",
+            label = "File name",
+            initialValue = "Note.md",
+            confirmText = "Create",
+            onDismiss = { dialogMode = ExplorerDialogMode.NONE },
+            onConfirm = {
+                onCreateTextFile(it)
+                dialogMode = ExplorerDialogMode.NONE
+            }
+        )
         ExplorerDialogMode.RENAME -> {
-            val currentName = selectedItems.firstOrNull()?.name.orEmpty()
+            val target = renameTargetItem ?: selectedItems.firstOrNull()
             ExplorerNameInputDialog(
                 title = "Rename",
                 label = "New name",
-                initialValue = currentName,
+                initialValue = target?.name.orEmpty(),
                 confirmText = "Rename",
-                onDismiss = { dialogMode = ExplorerDialogMode.NONE },
-                onConfirm = {
-                    onRenameSelected(it)
+                onDismiss = {
+                    renameTargetItem = null
+                    dialogMode = ExplorerDialogMode.NONE
+                },
+                onConfirm = { newName ->
+                    if (target != null) {
+                        onRenameItem(target, newName)
+                    }
+                    renameTargetItem = null
                     dialogMode = ExplorerDialogMode.NONE
                 }
             )
         }
         ExplorerDialogMode.NONE -> Unit
+    }
+
+    state.propertiesInfo?.let { props ->
+        ExplorerPropertiesDialog(
+            properties = props,
+            onCopyPath = { onCopyPath(selectedItems.firstOrNull()) },
+            onDismiss = onDismissProperties
+        )
     }
 
     state.previewState?.let { preview ->

@@ -1,24 +1,34 @@
 package com.example.data
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.ExplorerItem
 import com.example.model.ExplorerLocation
+import com.example.model.ExplorerPropertiesInfo
 import com.example.model.ExplorerSortBy
+import com.example.model.ExplorerStorageStatus
+import com.example.model.ExplorerViewMode
 import com.example.model.FileItemKind
 import com.example.model.MountedSafFolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -27,18 +37,72 @@ private val Context.explorerDataStore: DataStore<Preferences> by preferencesData
     name = "win11_explorer_prefs"
 )
 
+data class ExplorerPersistedPrefs(
+    val mountedSafFolders: List<MountedSafFolder> = emptyList(),
+    val sortBy: ExplorerSortBy = ExplorerSortBy.NAME,
+    val sortAscending: Boolean = true,
+    val viewMode: ExplorerViewMode = ExplorerViewMode.DETAILS,
+    val showDetailsPane: Boolean = false,
+    val showHiddenFiles: Boolean = false,
+    val compactView: Boolean = false,
+    val showItemCheckBoxes: Boolean = true
+)
+
 class FileExplorerRepository(private val context: Context) {
 
-    private val driveCRoot: File = File(context.filesDir, "win11_drive_c")
-    private val recycleBinDir: File = File(driveCRoot, ".RecycleBin")
-    private val trashMetaFile: File = File(driveCRoot, ".recycle_meta.txt")
+    private val sandboxRoot: File = File(context.filesDir, "win11_drive_c")
+    private val recycleBinDir: File = File(sandboxRoot, ".RecycleBin")
+    private val trashMetaFile: File = File(sandboxRoot, ".recycle_meta.txt")
 
     private object Keys {
         val MOUNTED_SAF_FOLDERS = stringPreferencesKey("mounted_saf_folders")
+        val SORT_BY = stringPreferencesKey("explorer_sort_by")
+        val SORT_ASCENDING = booleanPreferencesKey("explorer_sort_ascending")
+        val VIEW_MODE = stringPreferencesKey("explorer_view_mode")
+        val SHOW_DETAILS_PANE = booleanPreferencesKey("explorer_show_details_pane")
+        val SHOW_HIDDEN_FILES = booleanPreferencesKey("explorer_show_hidden_files")
+        val COMPACT_VIEW = booleanPreferencesKey("explorer_compact_view")
+        val SHOW_ITEM_CHECKBOXES = booleanPreferencesKey("explorer_show_item_checkboxes")
     }
 
     init {
         ensureWorkspaceInitialized()
+    }
+
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else {
+            val readOk = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            val writeOk = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            readOk && writeOk
+        }
+    }
+
+    private fun activeDriveCRoot(): File {
+        if (hasAllFilesAccess()) {
+            val ext = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+            if (ext != null && ext.exists() && ext.isDirectory && ext.canRead()) {
+                return ext
+            }
+        }
+        return sandboxRoot
+    }
+
+    fun getStorageStatus(): ExplorerStorageStatus {
+        val granted = hasAllFilesAccess()
+        val active = activeDriveCRoot()
+        return ExplorerStorageStatus(
+            hasAllFilesAccess = granted,
+            isRealInternalRootActive = granted && active.absolutePath != sandboxRoot.absolutePath,
+            rootDisplayPath = active.absolutePath
+        )
     }
 
     private fun ensureWorkspaceInitialized() {
@@ -51,22 +115,22 @@ class FileExplorerRepository(private val context: Context) {
             ".RecycleBin"
         )
         defaultFolders.forEach { rel ->
-            File(driveCRoot, rel).mkdirs()
+            File(sandboxRoot, rel).mkdirs()
         }
-        val welcomeFile = File(driveCRoot, "Documents/Welcome to Win11.txt")
+        val welcomeFile = File(sandboxRoot, "Documents/Welcome to Win11.txt")
         if (!welcomeFile.exists()) {
             runCatching {
                 welcomeFile.writeText(
                     "Windows 11 File Explorer for Android\n" +
                         "====================================\n\n" +
                         "Tips:\n" +
-                        "- Use '+ New' to create folders, text notes, or import files.\n" +
-                        "- Use 'Mount Device Folder' to browse real Android storage folders (Downloads, DCIM, Documents) safely via Storage Access Framework.\n" +
-                        "- Long-press any file or folder for Copy, Cut, Rename, and Delete actions.\n"
+                        "- Grant All Files Access in Local Disk (C:) to browse real Android internal storage.\n" +
+                        "- Use '+ New' to create folders, documents, or mount external/SD folders via SAF.\n" +
+                        "- Long-press any file, folder, or empty area to open the Windows 11 context menu.\n"
                 )
             }
         }
-        val notesFile = File(driveCRoot, "Documents/Quick Notes.md")
+        val notesFile = File(sandboxRoot, "Documents/Quick Notes.md")
         if (!notesFile.exists()) {
             runCatching {
                 notesFile.writeText(
@@ -76,17 +140,78 @@ class FileExplorerRepository(private val context: Context) {
         }
     }
 
-    val mountedFoldersFlow: Flow<List<MountedSafFolder>> =
+    val persistedPrefsFlow: Flow<ExplorerPersistedPrefs> =
         context.explorerDataStore.data.map { prefs ->
-            val raw = prefs[Keys.MOUNTED_SAF_FOLDERS].orEmpty()
-            if (raw.isBlank()) emptyList()
-            else raw.split("\n").mapNotNull { line ->
+            val rawMounted = prefs[Keys.MOUNTED_SAF_FOLDERS].orEmpty()
+            val mounted = if (rawMounted.isBlank()) emptyList()
+            else rawMounted.split("\n").mapNotNull { line ->
                 val parts = line.split("|", limit = 2)
                 if (parts.size == 2 && parts[0].isNotBlank()) {
                     MountedSafFolder(treeUriString = parts[0], displayName = parts[1])
                 } else null
             }
+
+            val sortBy = prefs[Keys.SORT_BY]
+                ?.let { name -> ExplorerSortBy.entries.firstOrNull { it.name == name } }
+                ?: ExplorerSortBy.NAME
+
+            val viewMode = prefs[Keys.VIEW_MODE]
+                ?.let { name -> ExplorerViewMode.entries.firstOrNull { it.name == name } }
+                ?: ExplorerViewMode.DETAILS
+
+            ExplorerPersistedPrefs(
+                mountedSafFolders = mounted,
+                sortBy = sortBy,
+                sortAscending = prefs[Keys.SORT_ASCENDING] ?: true,
+                viewMode = viewMode,
+                showDetailsPane = prefs[Keys.SHOW_DETAILS_PANE] ?: false,
+                showHiddenFiles = prefs[Keys.SHOW_HIDDEN_FILES] ?: false,
+                compactView = prefs[Keys.COMPACT_VIEW] ?: false,
+                showItemCheckBoxes = prefs[Keys.SHOW_ITEM_CHECKBOXES] ?: true
+            )
         }
+
+    val mountedFoldersFlow: Flow<List<MountedSafFolder>> =
+        persistedPrefsFlow.map { it.mountedSafFolders }
+
+    suspend fun loadInitialPrefs(): ExplorerPersistedPrefs = persistedPrefsFlow.first()
+
+    suspend fun saveSortPreferences(sortBy: ExplorerSortBy, ascending: Boolean) {
+        context.explorerDataStore.edit { prefs ->
+            prefs[Keys.SORT_BY] = sortBy.name
+            prefs[Keys.SORT_ASCENDING] = ascending
+        }
+    }
+
+    suspend fun saveViewMode(viewMode: ExplorerViewMode) {
+        context.explorerDataStore.edit { prefs ->
+            prefs[Keys.VIEW_MODE] = viewMode.name
+        }
+    }
+
+    suspend fun saveShowDetailsPane(show: Boolean) {
+        context.explorerDataStore.edit { prefs ->
+            prefs[Keys.SHOW_DETAILS_PANE] = show
+        }
+    }
+
+    suspend fun saveShowHiddenFiles(show: Boolean) {
+        context.explorerDataStore.edit { prefs ->
+            prefs[Keys.SHOW_HIDDEN_FILES] = show
+        }
+    }
+
+    suspend fun saveCompactView(compact: Boolean) {
+        context.explorerDataStore.edit { prefs ->
+            prefs[Keys.COMPACT_VIEW] = compact
+        }
+    }
+
+    suspend fun saveShowItemCheckBoxes(show: Boolean) {
+        context.explorerDataStore.edit { prefs ->
+            prefs[Keys.SHOW_ITEM_CHECKBOXES] = show
+        }
+    }
 
     suspend fun addMountedSafFolder(treeUri: Uri) {
         runCatching {
@@ -129,14 +254,19 @@ class FileExplorerRepository(private val context: Context) {
         location: ExplorerLocation,
         sortBy: ExplorerSortBy,
         ascending: Boolean,
-        searchQuery: String
+        searchQuery: String,
+        showHiddenFiles: Boolean = false
     ): List<ExplorerItem> = withContext(Dispatchers.IO) {
         val rawItems = when (location) {
             ExplorerLocation.Home -> emptyList()
             ExplorerLocation.ThisPc -> emptyList()
             ExplorerLocation.RecycleBin -> listRecycleBinItems()
-            is ExplorerLocation.LocalFolder -> listLocalFolder(location.relativePath)
-            is ExplorerLocation.SafFolder -> listSafFolder(location.treeUriString, location.documentUriString)
+            is ExplorerLocation.LocalFolder -> listLocalFolder(location.relativePath, showHiddenFiles)
+            is ExplorerLocation.SafFolder -> listSafFolder(
+                location.treeUriString,
+                location.documentUriString,
+                showHiddenFiles
+            )
         }
 
         val filtered = if (searchQuery.isBlank()) {
@@ -148,24 +278,73 @@ class FileExplorerRepository(private val context: Context) {
         sortItems(filtered, sortBy, ascending)
     }
 
-    suspend fun listRecentFiles(): List<ExplorerItem> = withContext(Dispatchers.IO) {
+    suspend fun listRecentFiles(showHiddenFiles: Boolean = false): List<ExplorerItem> = withContext(Dispatchers.IO) {
         val collected = mutableListOf<ExplorerItem>()
-        driveCRoot.walkTopDown()
-            .filter { it.isFile && !it.absolutePath.contains(".RecycleBin") && !it.name.startsWith(".") }
-            .forEach { file ->
-                val rel = file.relativeTo(driveCRoot).path
-                collected.add(fileToExplorerItem(file, rel))
+        val activeRoot = activeDriveCRoot()
+        if (activeRoot.absolutePath != sandboxRoot.absolutePath) {
+            val scanDirs = listOf(
+                "Download",
+                "Downloads",
+                "Documents",
+                "Pictures",
+                "DCIM",
+                "Music",
+                "Movies",
+                "Desktop"
+            )
+            // Root-level files
+            activeRoot.listFiles()
+                ?.filter { it.isFile && (showHiddenFiles || !it.name.startsWith(".")) }
+                ?.forEach { file ->
+                    collected.add(fileToExplorerItem(file, file.name))
+                }
+            // Shallow bounded scan inside primary user folders
+            scanDirs.forEach { folderName ->
+                val dir = File(activeRoot, folderName)
+                if (dir.exists() && dir.isDirectory && dir.canRead()) {
+                    dir.walkTopDown()
+                        .maxDepth(2)
+                        .onEnter { sub ->
+                            (showHiddenFiles || !sub.name.startsWith(".")) &&
+                                sub.name != "Android"
+                        }
+                        .filter { it.isFile && (showHiddenFiles || !it.name.startsWith(".")) }
+                        .take(16)
+                        .forEach { file ->
+                            val rel = runCatching { file.relativeTo(activeRoot).path }.getOrElse { file.name }
+                            collected.add(fileToExplorerItem(file, rel))
+                        }
+                }
             }
-        collected.sortedByDescending { it.lastModifiedMillis }.take(12)
+        }
+
+        if (collected.isEmpty()) {
+            sandboxRoot.walkTopDown()
+                .filter {
+                    it.isFile &&
+                        !it.absolutePath.contains(".RecycleBin") &&
+                        (showHiddenFiles || !it.name.startsWith("."))
+                }
+                .forEach { file ->
+                    val rel = file.relativeTo(sandboxRoot).path
+                    collected.add(fileToExplorerItem(file, rel))
+                }
+        }
+
+        collected
+            .distinctBy { it.absolutePath ?: it.id }
+            .sortedByDescending { it.lastModifiedMillis }
+            .take(12)
     }
 
-    private fun listLocalFolder(relativePath: String): List<ExplorerItem> {
+    private fun listLocalFolder(relativePath: String, showHiddenFiles: Boolean): List<ExplorerItem> {
         val targetDir = resolveLocalFile(relativePath) ?: return emptyList()
-        if (!targetDir.exists() || !targetDir.isDirectory) return emptyList()
+        if (!targetDir.exists() || !targetDir.isDirectory || !targetDir.canRead()) return emptyList()
+        val effectiveRel = effectiveRelativePath(relativePath)
         return targetDir.listFiles()
-            ?.filter { !it.name.startsWith(".") }
+            ?.filter { showHiddenFiles || !it.name.startsWith(".") }
             ?.map { file ->
-                val rel = if (relativePath.isBlank()) file.name else "$relativePath/${file.name}"
+                val rel = if (effectiveRel.isBlank()) file.name else "$effectiveRel/${file.name}"
                 fileToExplorerItem(file, rel)
             }
             ?: emptyList()
@@ -180,7 +359,11 @@ class FileExplorerRepository(private val context: Context) {
         } ?: emptyList()
     }
 
-    private fun listSafFolder(treeUriString: String, documentUriString: String): List<ExplorerItem> {
+    private fun listSafFolder(
+        treeUriString: String,
+        documentUriString: String,
+        showHiddenFiles: Boolean
+    ): List<ExplorerItem> {
         val treeUri = Uri.parse(treeUriString)
         val docUri = Uri.parse(documentUriString)
         val docId = runCatching { DocumentsContract.getDocumentId(docUri) }
@@ -207,7 +390,8 @@ class FileExplorerRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val childId = if (idIdx >= 0) cursor.getString(idIdx) else continue
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: "Unnamed" else "Unnamed"
-                    if (name.startsWith(".")) continue
+                    val isHidden = name.startsWith(".")
+                    if (!showHiddenFiles && isHidden) continue
                     val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) ?: "*/*" else "*/*"
                     val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
                     val modified = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
@@ -224,7 +408,8 @@ class FileExplorerRepository(private val context: Context) {
                             mimeType = mime,
                             kind = if (isDir) FileItemKind.FOLDER else detectKind(name, mime),
                             safDocumentUri = childDocUri,
-                            safTreeUri = treeUriString
+                            safTreeUri = treeUriString,
+                            isHidden = isHidden
                         )
                     )
                 }
@@ -238,6 +423,7 @@ class FileExplorerRepository(private val context: Context) {
         when (location) {
             is ExplorerLocation.LocalFolder -> {
                 val parent = resolveLocalFile(location.relativePath) ?: return@withContext false
+                if (!parent.exists()) parent.mkdirs()
                 val target = uniqueFile(File(parent, clean))
                 target.mkdirs()
             }
@@ -263,6 +449,7 @@ class FileExplorerRepository(private val context: Context) {
             when (location) {
                 is ExplorerLocation.LocalFolder -> {
                     val parent = resolveLocalFile(location.relativePath) ?: return@withContext false
+                    if (!parent.exists()) parent.mkdirs()
                     val target = uniqueFile(File(parent, clean))
                     runCatching {
                         target.writeText(content)
@@ -274,7 +461,7 @@ class FileExplorerRepository(private val context: Context) {
                         val created = DocumentsContract.createDocument(
                             context.contentResolver,
                             Uri.parse(location.documentUriString),
-                            "text/plain",
+                            guessMimeType(clean),
                             clean
                         ) ?: return@runCatching false
                         context.contentResolver.openOutputStream(created)?.use { out ->
@@ -287,23 +474,53 @@ class FileExplorerRepository(private val context: Context) {
             }
         }
 
-    suspend fun importUriToLocalFolder(uri: Uri, targetRelativePath: String): Boolean = withContext(Dispatchers.IO) {
-        val parent = resolveLocalFile(targetRelativePath) ?: return@withContext false
-        val name = queryDocumentName(uri) ?: "Imported_${System.currentTimeMillis()}"
-        val dest = uniqueFile(File(parent, sanitizeName(name) ?: "ImportedFile"))
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return@runCatching false
-            true
-        }.getOrDefault(false)
+    suspend fun importUriToLocation(uri: Uri, destination: ExplorerLocation): Boolean = withContext(Dispatchers.IO) {
+        val rawName = queryDocumentName(uri) ?: "Imported_${System.currentTimeMillis()}"
+        val cleanName = sanitizeName(rawName) ?: "ImportedFile"
+        when (destination) {
+            is ExplorerLocation.LocalFolder -> {
+                val parent = resolveLocalFile(destination.relativePath) ?: return@withContext false
+                if (!parent.exists()) parent.mkdirs()
+                val dest = uniqueFile(File(parent, cleanName))
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    } ?: return@runCatching false
+                    true
+                }.getOrDefault(false)
+            }
+            is ExplorerLocation.SafFolder -> {
+                runCatching {
+                    val created = DocumentsContract.createDocument(
+                        context.contentResolver,
+                        Uri.parse(destination.documentUriString),
+                        guessMimeType(cleanName),
+                        cleanName
+                    ) ?: return@runCatching false
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        context.contentResolver.openOutputStream(created)?.use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: return@runCatching false
+                    true
+                }.getOrDefault(false)
+            }
+            else -> false
+        }
     }
 
     suspend fun readTextContent(item: ExplorerItem): String? = withContext(Dispatchers.IO) {
         runCatching {
             when {
+                item.absolutePath != null -> {
+                    val file = File(item.absolutePath)
+                    if (!file.exists()) return@runCatching null
+                    if (file.length() > 512_000L) {
+                        file.bufferedReader().use { it.readText().take(20_000) + "\n\n... (Truncated)" }
+                    } else {
+                        file.readText()
+                    }
+                }
                 item.localRelativePath != null -> {
                     val file = resolveLocalFile(item.localRelativePath) ?: return@runCatching null
                     if (file.length() > 512_000L) {
@@ -325,6 +542,10 @@ class FileExplorerRepository(private val context: Context) {
     suspend fun writeTextContent(item: ExplorerItem, content: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             when {
+                item.absolutePath != null -> {
+                    File(item.absolutePath).writeText(content)
+                    true
+                }
                 item.localRelativePath != null -> {
                     val file = resolveLocalFile(item.localRelativePath) ?: return@runCatching false
                     file.writeText(content)
@@ -344,8 +565,8 @@ class FileExplorerRepository(private val context: Context) {
     suspend fun renameItem(item: ExplorerItem, newName: String): Boolean = withContext(Dispatchers.IO) {
         val clean = sanitizeName(newName) ?: return@withContext false
         when {
-            item.localRelativePath != null -> {
-                val src = resolveLocalFile(item.localRelativePath) ?: return@withContext false
+            item.absolutePath != null || item.localRelativePath != null -> {
+                val src = resolveItemFile(item) ?: return@withContext false
                 val dst = File(src.parentFile, clean)
                 if (dst.exists()) return@withContext false
                 src.renameTo(dst)
@@ -368,38 +589,213 @@ class FileExplorerRepository(private val context: Context) {
         isMove: Boolean,
         destination: ExplorerLocation
     ): Boolean = withContext(Dispatchers.IO) {
-        if (destination !is ExplorerLocation.LocalFolder) return@withContext false
-        val destDir = resolveLocalFile(destination.relativePath) ?: return@withContext false
+        when (destination) {
+            is ExplorerLocation.LocalFolder -> pasteIntoLocalFolder(items, isMove, destination)
+            is ExplorerLocation.SafFolder -> pasteIntoSafFolder(items, isMove, destination)
+            else -> false
+        }
+    }
+
+    private fun pasteIntoLocalFolder(
+        items: List<ExplorerItem>,
+        isMove: Boolean,
+        destination: ExplorerLocation.LocalFolder
+    ): Boolean {
+        val destDir = resolveLocalFile(destination.relativePath) ?: return false
         if (!destDir.exists()) destDir.mkdirs()
+        val destCanonical = runCatching { destDir.canonicalPath }.getOrElse { return false }
 
         var allOk = true
         items.forEach { item ->
-            val srcRel = item.localRelativePath
-            if (srcRel != null) {
-                val src = resolveLocalFile(srcRel)
-                if (src != null && src.exists()) {
-                    val target = uniqueFile(File(destDir, src.name))
-                    val copied = runCatching {
-                        if (src.isDirectory) src.copyRecursively(target, overwrite = false)
-                        else src.copyTo(target, overwrite = false).exists()
-                    }.getOrDefault(false)
-                    if (copied && isMove) {
-                        src.deleteRecursively()
-                    }
-                    if (!copied) allOk = false
+            val srcFile = resolveItemFile(item)
+            if (srcFile != null && srcFile.exists()) {
+                val srcCanonical = runCatching { srcFile.canonicalPath }.getOrNull()
+                if (srcCanonical != null && srcFile.isDirectory &&
+                    (destCanonical == srcCanonical || destCanonical.startsWith("$srcCanonical${File.separator}"))
+                ) {
+                    allOk = false
+                    return@forEach
                 }
-            } else if (item.safDocumentUri != null && !item.isDirectory) {
-                val target = uniqueFile(File(destDir, item.name))
+                val target = uniqueFile(File(destDir, srcFile.name))
                 val copied = runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(item.safDocumentUri))?.use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    true
+                    if (srcFile.isDirectory) srcFile.copyRecursively(target, overwrite = false)
+                    else srcFile.copyTo(target, overwrite = false).exists()
                 }.getOrDefault(false)
+                if (copied && isMove) {
+                    srcFile.deleteRecursively()
+                }
                 if (!copied) allOk = false
+            } else if (item.safDocumentUri != null && item.safTreeUri != null) {
+                val copied = copySafItemToLocalDir(
+                    treeUriString = item.safTreeUri,
+                    docUriString = item.safDocumentUri,
+                    name = item.name,
+                    isDirectory = item.isDirectory,
+                    destParentDir = destDir
+                )
+                if (copied && isMove) {
+                    runCatching {
+                        DocumentsContract.deleteDocument(
+                            context.contentResolver,
+                            Uri.parse(item.safDocumentUri)
+                        )
+                    }
+                }
+                if (!copied) allOk = false
+            } else {
+                allOk = false
             }
         }
-        allOk
+        return allOk
+    }
+
+    private fun pasteIntoSafFolder(
+        items: List<ExplorerItem>,
+        isMove: Boolean,
+        destination: ExplorerLocation.SafFolder
+    ): Boolean {
+        val destDocUri = Uri.parse(destination.documentUriString)
+        var allOk = true
+        items.forEach { item ->
+            val srcFile = resolveItemFile(item)
+            if (srcFile != null && srcFile.exists()) {
+                val copied = copyLocalFileToSafDir(srcFile, destDocUri)
+                if (copied && isMove) {
+                    srcFile.deleteRecursively()
+                }
+                if (!copied) allOk = false
+            } else if (item.safDocumentUri != null && item.safTreeUri != null) {
+                if (item.isDirectory && item.safDocumentUri == destination.documentUriString) {
+                    allOk = false
+                    return@forEach
+                }
+                val copied = copySafItemToSafDir(
+                    srcTreeUriString = item.safTreeUri,
+                    srcDocUriString = item.safDocumentUri,
+                    name = item.name,
+                    mimeType = item.mimeType,
+                    isDirectory = item.isDirectory,
+                    destParentDocUri = destDocUri
+                )
+                if (copied && isMove) {
+                    runCatching {
+                        DocumentsContract.deleteDocument(
+                            context.contentResolver,
+                            Uri.parse(item.safDocumentUri)
+                        )
+                    }
+                }
+                if (!copied) allOk = false
+            } else {
+                allOk = false
+            }
+        }
+        return allOk
+    }
+
+    private fun copySafItemToLocalDir(
+        treeUriString: String,
+        docUriString: String,
+        name: String,
+        isDirectory: Boolean,
+        destParentDir: File
+    ): Boolean {
+        return if (isDirectory) {
+            val targetDir = uniqueFile(File(destParentDir, name))
+            if (!targetDir.mkdirs()) return false
+            val children = listSafFolder(treeUriString, docUriString, showHiddenFiles = true)
+            children.all { child ->
+                val childDoc = child.safDocumentUri ?: return@all false
+                copySafItemToLocalDir(treeUriString, childDoc, child.name, child.isDirectory, targetDir)
+            }
+        } else {
+            val target = uniqueFile(File(destParentDir, name))
+            runCatching {
+                context.contentResolver.openInputStream(Uri.parse(docUriString))?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: return@runCatching false
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun copyLocalFileToSafDir(src: File, destParentDocUri: Uri): Boolean {
+        return if (src.isDirectory) {
+            val createdDirUri = runCatching {
+                DocumentsContract.createDocument(
+                    context.contentResolver,
+                    destParentDocUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    src.name
+                )
+            }.getOrNull() ?: return false
+            src.listFiles()?.all { child ->
+                copyLocalFileToSafDir(child, createdDirUri)
+            } ?: true
+        } else {
+            runCatching {
+                val createdFileUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    destParentDocUri,
+                    guessMimeType(src.name),
+                    src.name
+                ) ?: return@runCatching false
+                src.inputStream().use { input ->
+                    context.contentResolver.openOutputStream(createdFileUri)?.use { output ->
+                        input.copyTo(output)
+                    } ?: return@runCatching false
+                }
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun copySafItemToSafDir(
+        srcTreeUriString: String,
+        srcDocUriString: String,
+        name: String,
+        mimeType: String,
+        isDirectory: Boolean,
+        destParentDocUri: Uri
+    ): Boolean {
+        return if (isDirectory) {
+            val createdDirUri = runCatching {
+                DocumentsContract.createDocument(
+                    context.contentResolver,
+                    destParentDocUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    name
+                )
+            }.getOrNull() ?: return false
+            val children = listSafFolder(srcTreeUriString, srcDocUriString, showHiddenFiles = true)
+            children.all { child ->
+                val childDoc = child.safDocumentUri ?: return@all false
+                copySafItemToSafDir(
+                    srcTreeUriString,
+                    childDoc,
+                    child.name,
+                    child.mimeType,
+                    child.isDirectory,
+                    createdDirUri
+                )
+            }
+        } else {
+            runCatching {
+                val resolvedMime = mimeType.ifBlank { guessMimeType(name) }
+                val createdFileUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    destParentDocUri,
+                    resolvedMime,
+                    name
+                ) ?: return@runCatching false
+                context.contentResolver.openInputStream(Uri.parse(srcDocUriString))?.use { input ->
+                    context.contentResolver.openOutputStream(createdFileUri)?.use { output ->
+                        input.copyTo(output)
+                    } ?: return@runCatching false
+                } ?: return@runCatching false
+                true
+            }.getOrDefault(false)
+        }
     }
 
     suspend fun deleteItems(items: List<ExplorerItem>, fromRecycleBin: Boolean): Boolean =
@@ -407,10 +803,10 @@ class FileExplorerRepository(private val context: Context) {
             var allOk = true
             val meta = loadTrashMeta().toMutableMap()
             items.forEach { item ->
+                val file = resolveItemFile(item)
                 when {
-                    item.localRelativePath != null -> {
-                        val file = resolveLocalFile(item.localRelativePath)
-                        if (file != null && file.exists()) {
+                    file != null -> {
+                        if (file.exists()) {
                             if (fromRecycleBin) {
                                 meta.remove(file.name)
                                 if (!file.deleteRecursively()) allOk = false
@@ -423,7 +819,7 @@ class FileExplorerRepository(private val context: Context) {
                                     ok
                                 }
                                 if (moved) {
-                                    meta[trashed.name] = item.localRelativePath
+                                    meta[trashed.name] = item.absolutePath ?: item.localRelativePath.orEmpty()
                                 } else {
                                     allOk = false
                                 }
@@ -449,10 +845,14 @@ class FileExplorerRepository(private val context: Context) {
         val meta = loadTrashMeta().toMutableMap()
         var allOk = true
         items.forEach { item ->
-            val rel = item.localRelativePath ?: return@forEach
-            val file = resolveLocalFile(rel) ?: return@forEach
-            val origRel = meta[file.name] ?: "Documents/${file.name}"
-            val origFile = resolveLocalFile(origRel) ?: File(driveCRoot, "Documents/${file.name}")
+            val file = resolveItemFile(item) ?: return@forEach
+            val origSaved = meta[file.name]
+            val origFile = when {
+                origSaved != null && origSaved.startsWith("/") -> File(origSaved)
+                origSaved != null && origSaved.isNotBlank() ->
+                    resolveLocalFile(origSaved) ?: File(activeDriveCRoot(), "Documents/${file.name}")
+                else -> File(activeDriveCRoot(), "Documents/${file.name}")
+            }
             origFile.parentFile?.mkdirs()
             val target = uniqueFile(origFile)
             val moved = file.renameTo(target) || run {
@@ -472,11 +872,149 @@ class FileExplorerRepository(private val context: Context) {
         ok
     }
 
+    suspend fun inspectItemProperties(item: ExplorerItem, location: ExplorerLocation): ExplorerPropertiesInfo =
+        withContext(Dispatchers.IO) {
+            val file = resolveItemFile(item)
+            if (file != null && file.exists()) {
+                var folderCount = 0
+                var fileCount = 0
+                var totalBytes = if (file.isFile) file.length() else 0L
+                if (file.isDirectory) {
+                    var visited = 0
+                    file.walkTopDown().drop(1).forEach { child ->
+                        if (visited++ >= 5000) return@forEach
+                        if (child.isDirectory) folderCount++
+                        else {
+                            fileCount++
+                            totalBytes += child.length()
+                        }
+                    }
+                }
+                ExplorerPropertiesInfo(
+                    name = item.name,
+                    kindLabel = if (item.isDirectory) "File folder" else "${item.kind.name.lowercase().replaceFirstChar { it.uppercase() }} file",
+                    locationLabel = location.title,
+                    fullPath = file.absolutePath,
+                    sizeBytes = totalBytes,
+                    containsFiles = fileCount,
+                    containsFolders = folderCount,
+                    lastModifiedMillis = file.lastModified(),
+                    mimeType = item.mimeType,
+                    isDirectory = item.isDirectory,
+                    isWritable = file.canWrite(),
+                    isHidden = file.isHidden || item.name.startsWith(".")
+                )
+            } else {
+                ExplorerPropertiesInfo(
+                    name = item.name,
+                    kindLabel = if (item.isDirectory) "Device folder (SAF)" else item.kind.name.lowercase().replaceFirstChar { it.uppercase() },
+                    locationLabel = location.title,
+                    fullPath = item.safDocumentUri ?: item.localRelativePath ?: item.name,
+                    sizeBytes = item.sizeBytes,
+                    lastModifiedMillis = item.lastModifiedMillis,
+                    mimeType = item.mimeType,
+                    isDirectory = item.isDirectory,
+                    isWritable = true,
+                    isHidden = item.isHidden
+                )
+            }
+        }
+
+    suspend fun inspectLocationProperties(location: ExplorerLocation): ExplorerPropertiesInfo =
+        withContext(Dispatchers.IO) {
+            when (location) {
+                is ExplorerLocation.LocalFolder -> {
+                    val dir = resolveLocalFile(location.relativePath)
+                    if (dir != null && dir.exists()) {
+                        var folderCount = 0
+                        var fileCount = 0
+                        var totalBytes = 0L
+                        dir.listFiles()?.forEach { child ->
+                            if (child.isDirectory) folderCount++ else {
+                                fileCount++
+                                totalBytes += child.length()
+                            }
+                        }
+                        ExplorerPropertiesInfo(
+                            name = location.title,
+                            kindLabel = if (location.relativePath.isBlank()) "Local Disk" else "File folder",
+                            locationLabel = if (location.relativePath.isBlank()) "This PC" else "Local Disk (C:)\\${location.relativePath}",
+                            fullPath = dir.absolutePath,
+                            sizeBytes = totalBytes,
+                            containsFiles = fileCount,
+                            containsFolders = folderCount,
+                            lastModifiedMillis = dir.lastModified(),
+                            mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
+                            isDirectory = true,
+                            isWritable = dir.canWrite()
+                        )
+                    } else {
+                        ExplorerPropertiesInfo(
+                            name = location.title,
+                            kindLabel = "Folder",
+                            locationLabel = "This PC",
+                            fullPath = location.relativePath,
+                            sizeBytes = 0L,
+                            isDirectory = true,
+                            isWritable = false
+                        )
+                    }
+                }
+                is ExplorerLocation.SafFolder -> {
+                    val children = listSafFolder(location.treeUriString, location.documentUriString, true)
+                    ExplorerPropertiesInfo(
+                        name = location.title,
+                        kindLabel = "Mounted Device Folder (SAF)",
+                        locationLabel = "Device Storage",
+                        fullPath = location.documentUriString,
+                        sizeBytes = children.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
+                        containsFiles = children.count { !it.isDirectory },
+                        containsFolders = children.count { it.isDirectory },
+                        isDirectory = true,
+                        isWritable = true
+                    )
+                }
+                ExplorerLocation.RecycleBin -> {
+                    val items = listRecycleBinItems()
+                    ExplorerPropertiesInfo(
+                        name = "Recycle Bin",
+                        kindLabel = "System Folder",
+                        locationLabel = "Desktop",
+                        fullPath = recycleBinDir.absolutePath,
+                        sizeBytes = items.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
+                        containsFiles = items.count { !it.isDirectory },
+                        containsFolders = items.count { it.isDirectory },
+                        isDirectory = true,
+                        isWritable = true
+                    )
+                }
+                else -> ExplorerPropertiesInfo(
+                    name = location.title,
+                    kindLabel = "System Location",
+                    locationLabel = "Windows 11",
+                    fullPath = location.title,
+                    sizeBytes = 0L,
+                    isDirectory = true,
+                    isWritable = false
+                )
+            }
+        }
+
+    fun resolveDisplayPath(location: ExplorerLocation): String {
+        return when (location) {
+            is ExplorerLocation.LocalFolder ->
+                resolveLocalFile(location.relativePath)?.absolutePath ?: location.relativePath
+            is ExplorerLocation.SafFolder -> location.documentUriString
+            ExplorerLocation.RecycleBin -> recycleBinDir.absolutePath
+            else -> location.title
+        }
+    }
+
     fun getShareOrViewUri(item: ExplorerItem): Uri? {
         return when {
             item.safDocumentUri != null -> Uri.parse(item.safDocumentUri)
-            item.localRelativePath != null -> {
-                val file = resolveLocalFile(item.localRelativePath) ?: return null
+            item.absolutePath != null || item.localRelativePath != null -> {
+                val file = resolveItemFile(item) ?: return null
                 runCatching {
                     FileProvider.getUriForFile(
                         context,
@@ -517,10 +1055,50 @@ class FileExplorerRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    private fun resolveLocalFile(relativePath: String): File? {
+    private fun resolveItemFile(item: ExplorerItem): File? {
+        if (item.absolutePath != null) {
+            return File(item.absolutePath)
+        }
+        if (item.localRelativePath != null) {
+            return resolveLocalFile(item.localRelativePath)
+        }
+        return null
+    }
+
+    private fun effectiveRelativePath(relativePath: String): String {
         val clean = relativePath.trimStart('/')
-        val target = if (clean.isBlank()) driveCRoot else File(driveCRoot, clean)
-        val rootCanonical = driveCRoot.canonicalPath
+        val activeRoot = activeDriveCRoot()
+        if (activeRoot.absolutePath != sandboxRoot.absolutePath) {
+            if (clean == "Downloads" && !File(activeRoot, "Downloads").exists() && File(activeRoot, "Download").exists()) {
+                return "Download"
+            }
+            if (clean.startsWith("Downloads/") && !File(activeRoot, "Downloads").exists() && File(activeRoot, "Download").exists()) {
+                return "Download/" + clean.removePrefix("Downloads/")
+            }
+            if (clean == "Videos" && !File(activeRoot, "Videos").exists() && File(activeRoot, "Movies").exists()) {
+                return "Movies"
+            }
+            if (clean.startsWith("Videos/") && !File(activeRoot, "Videos").exists() && File(activeRoot, "Movies").exists()) {
+                return "Movies/" + clean.removePrefix("Videos/")
+            }
+        }
+        return clean
+    }
+
+    private fun resolveLocalFile(relativePath: String): File? {
+        val clean = effectiveRelativePath(relativePath)
+        if (clean == ".RecycleBin" || clean.startsWith(".RecycleBin/")) {
+            val target = File(sandboxRoot, clean)
+            val rootCanon = sandboxRoot.canonicalPath
+            val targetCanon = target.canonicalPath
+            return if (targetCanon == rootCanon || targetCanon.startsWith("$rootCanon${File.separator}")) {
+                target
+            } else null
+        }
+
+        val root = activeDriveCRoot()
+        val target = if (clean.isBlank()) root else File(root, clean)
+        val rootCanonical = root.canonicalPath
         val targetCanonical = target.canonicalPath
         return if (targetCanonical == rootCanonical || targetCanonical.startsWith("$rootCanonical${File.separator}")) {
             target
@@ -538,16 +1116,23 @@ class FileExplorerRepository(private val context: Context) {
         } else {
             guessMimeType(file.name)
         }
+        val childCount = if (isDir) {
+            runCatching { file.listFiles()?.count { !it.name.startsWith(".") }?.toLong() }.getOrNull() ?: 0L
+        } else {
+            file.length()
+        }
         return ExplorerItem(
-            id = "local_$relativePath",
+            id = "local_${file.absolutePath}",
             name = file.name,
             isDirectory = isDir,
-            sizeBytes = if (isDir) (file.listFiles()?.count { !it.name.startsWith(".") }?.toLong() ?: 0L) else file.length(),
+            sizeBytes = childCount,
             lastModifiedMillis = file.lastModified(),
             mimeType = mime,
             kind = if (isDir) FileItemKind.FOLDER else detectKind(file.name, mime),
             localRelativePath = relativePath,
-            originalPathBeforeTrash = originalPath
+            originalPathBeforeTrash = originalPath,
+            absolutePath = file.absolutePath,
+            isHidden = file.name.startsWith(".") || file.isHidden
         )
     }
 

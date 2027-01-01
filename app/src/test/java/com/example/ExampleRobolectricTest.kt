@@ -196,6 +196,15 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("window_close_FILE_EXPLORER").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("window_FILE_EXPLORER").assertDoesNotExist()
+
+        // Open This PC from Start Menu Pinned -> opens the exact same File Explorer > This PC window
+        composeRule.onNodeWithTag("taskbar_start_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("start_pin_THIS_PC").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("win11_file_explorer").assertIsDisplayed()
+        composeRule.onNodeWithText("Devices and drives").assertIsDisplayed()
+        composeRule.onNodeWithTag("window_THIS_PC").assertDoesNotExist()
     }
 
     private fun openSettingsCategory(tag: String) {
@@ -264,12 +273,15 @@ class ExampleRobolectricTest {
         val initialBarBounds = composeRule.onNodeWithTag("win11_taskbar").getBoundsInRoot()
         val initialBarHeight = initialBarBounds.bottom - initialBarBounds.top
 
-        // Open Settings (Personalization) -> open Taskbar Settings window
+        // Open Settings (Personalization) -> open inline Taskbar sub-panel
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_row_pers_taskbar").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("window_TASKBAR_PANEL_SETTINGS").assertIsDisplayed()
+        composeRule.onNodeWithTag("window_TASKBAR_PANEL_SETTINGS").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_pers_taskbar_subpage").assertIsDisplayed()
+        composeRule.onNodeWithTag("pers_breadcrumb_personalization").assertIsDisplayed()
+        composeRule.onNodeWithTag("pers_taskbar_summary_card").assertIsDisplayed()
 
         // Change height preset to Tall (64 dp)
         composeRule.onNodeWithTag("selector_height_preset_64").performScrollTo().performClick()
@@ -295,7 +307,7 @@ class ExampleRobolectricTest {
         }
 
         // Reset taskbar defaults restores components
-        composeRule.onNodeWithTag("selector_reset_button").performClick()
+        composeRule.onNodeWithTag("selector_reset_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("taskbar_task_view_button"))
                 .fetchSemanticsNodes().isNotEmpty() &&
@@ -321,10 +333,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `floating taskbar and panel settings window lets user toggle navbar and panels independently`() {
+    fun `taskbar sub-panel opens inside settings with breadcrumb and routes from quick settings`() {
         passBootAndLogin()
 
-        // Open Settings (Personalization) -> verify resize handle -> open Taskbar & Panel Settings window
+        // Open Settings (Personalization) -> verify resize handle -> open inline Taskbar sub-panel
         composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("window_SETTINGS_PERSONALIZE").assertIsDisplayed()
@@ -333,15 +345,13 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_row_pers_taskbar").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Verify Taskbar & Panel Settings opens inside a floating Win11WindowFrame
-        composeRule.onNodeWithTag("window_TASKBAR_PANEL_SETTINGS").assertIsDisplayed()
-        composeRule.onNodeWithTag("window_minimize_TASKBAR_PANEL_SETTINGS").assertIsDisplayed()
-        composeRule.onNodeWithTag("window_maximize_TASKBAR_PANEL_SETTINGS").assertIsDisplayed()
-        composeRule.onNodeWithTag("window_close_TASKBAR_PANEL_SETTINGS").assertIsDisplayed()
-        composeRule.onNodeWithTag("window_resize_br_TASKBAR_PANEL_SETTINGS").assertIsDisplayed()
+        // Verify Taskbar opens inline inside Settings with Windows 11 cards + breadcrumb (no new window)
+        composeRule.onNodeWithTag("window_TASKBAR_PANEL_SETTINGS").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_pers_taskbar_subpage").assertIsDisplayed()
+        composeRule.onNodeWithTag("pers_breadcrumb_personalization").assertIsDisplayed()
         composeRule.onNodeWithTag("taskbar_panel_settings_content").assertIsDisplayed()
 
-        // Toggle Hide Navbar inside the floating window
+        // Toggle Hide Navbar inside the sub-panel
         composeRule.onNodeWithTag("selector_toggle_hide_navbar").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("selector_toggle_hide_navbar").performScrollTo().performClick()
@@ -361,8 +371,8 @@ class ExampleRobolectricTest {
                 .fetchSemanticsNodes().isEmpty()
         }
 
-        // Reset defaults inside floating window and close via caption Close button
-        composeRule.onNodeWithTag("selector_reset_button").performClick()
+        // Reset defaults inside sub-panel
+        composeRule.onNodeWithTag("selector_reset_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("taskbar_task_view_button"))
                 .fetchSemanticsNodes().isNotEmpty() &&
@@ -370,9 +380,22 @@ class ExampleRobolectricTest {
                     .fetchSemanticsNodes().isNotEmpty()
         }
 
-        composeRule.onNodeWithTag("window_close_TASKBAR_PANEL_SETTINGS").performClick()
+        // Breadcrumb returns cleanly to Personalization category list
+        composeRule.onNodeWithTag("pers_breadcrumb_personalization").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_pers_taskbar_subpage").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_row_pers_taskbar").performScrollTo().assertIsDisplayed()
+
+        // Close Settings, then trigger customize button inside Quick Settings -> opens directly on Personalization > Taskbar
+        composeRule.onNodeWithTag("window_close_SETTINGS_PERSONALIZE").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tray_quick_settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_settings_tray_customize").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("window_TASKBAR_PANEL_SETTINGS").assertDoesNotExist()
+        composeRule.onNodeWithTag("window_SETTINGS_PERSONALIZE").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_pers_taskbar_subpage").assertIsDisplayed()
     }
 
     @Test
@@ -613,9 +636,11 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
         try {
-            // 1. Long-press Personalize (Settings) desktop icon -> verify "Hide from Desktop" is available
+            // 1. Long-press Personalize (Settings) desktop icon -> verify ONLY shortcut menu opens ("Hide from Desktop")
             composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performTouchInput { longClick() }
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("shortcut_context_menu_panel").assertIsDisplayed()
+            composeRule.onNodeWithTag("desktop_options_panel").assertDoesNotExist()
             composeRule.onNodeWithText("Hide from Desktop").assertIsDisplayed()
             composeRule.onNodeWithText("Hide from Desktop").performClick()
             composeRule.waitUntil(timeoutMillis = 3_000L) {
@@ -769,11 +794,14 @@ class ExampleRobolectricTest {
                     androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_page_1"))
             ).assertIsDisplayed()
 
-            // 4. Open Desktop Layout dialog via desktop long-press on Desktop 2 -> rename Desktop 2, then delete it
+            // 4. Open Desktop Layout dialog via desktop long-press on Desktop 2 -> expand Layout category -> open dialog
             composeRule.onNode(
                 androidx.compose.ui.test.hasTestTag("desktop_canvas") and
                     androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_page_1"))
             ).performTouchInput { longClick() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("desktop_options_panel").assertIsDisplayed()
+            composeRule.onNodeWithTag("desktop_opt_cat_layout").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Grid, ukuran & halaman desktop...").performClick()
             composeRule.waitForIdle()
@@ -996,15 +1024,15 @@ class ExampleRobolectricTest {
                 )
             )
 
-            // 5. Personalization (Background & Colors subpages + existing modal rows)
+            // 5. Personalization (Background, Colors, and Taskbar subpages + modal rows)
             verifyCategorySubPages(
                 tabTag = "settings_tab_PERSONALIZATION",
                 rowToAssertTag = listOf(
                     "settings_row_pers_themes" to "pers_bg_preview_card",
-                    "settings_row_pers_colors" to "pers_colors_card"
+                    "settings_row_pers_colors" to "pers_colors_card",
+                    "settings_row_pers_taskbar" to "pers_taskbar_summary_card"
                 )
             )
-            composeRule.onNodeWithTag("settings_row_pers_taskbar").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("settings_row_pers_widgets").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("settings_row_pers_desktop_layout").performScrollTo().assertIsDisplayed()
 
@@ -1071,6 +1099,304 @@ class ExampleRobolectricTest {
                 repo.setNightLightEnabled(false)
             }
         }
+    }
+
+    @Test
+    fun `long-pressing desktop icon does not open desktop options and empty canvas opens compact accordion desktop options`() {
+        passBootAndLogin()
+
+        // 1. Holding finger on a desktop icon past longPressTimeout must NOT trigger Desktop Options
+        composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performTouchInput {
+            down(center)
+        }
+        composeRule.mainClock.advanceTimeBy(750L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("desktop_options_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("desktop_shortcut_sys_personalize").performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shortcut_context_menu_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("desktop_options_panel").assertDoesNotExist()
+
+        // Dismiss shortcut menu cleanly by opening and closing the selected shortcut window
+        composeRule.onNodeWithText("Open").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("window_close_SETTINGS_PERSONALIZE").performClick()
+        composeRule.waitForIdle()
+
+        // 2. Long-press empty area of desktop canvas -> opens slim categorized Desktop Options panel
+        composeRule.onNodeWithTag("desktop_canvas").performTouchInput {
+            longClick(percentOffset(0.85f, 0.85f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("desktop_options_panel").assertIsDisplayed()
+        val panelBounds = composeRule.onNodeWithTag("desktop_options_panel").getBoundsInRoot()
+        assertTrue((panelBounds.right - panelBounds.left).value <= 252f)
+
+        // Category 1: Tampilan & Ikon (expanded by default) + S/M/L chip row
+        composeRule.onNodeWithTag("desktop_opt_cat_view").assertIsDisplayed()
+        composeRule.onNodeWithTag("desktop_opt_size_SMALL").assertIsDisplayed()
+        composeRule.onNodeWithTag("desktop_opt_size_MEDIUM").assertIsDisplayed()
+        composeRule.onNodeWithTag("desktop_opt_size_LARGE").assertIsDisplayed()
+
+        // Category 2: Tata Letak & Widget accordion
+        composeRule.onNodeWithTag("desktop_opt_cat_layout").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tambah Widget Aplikasi").assertIsDisplayed()
+        composeRule.onNodeWithText("Grid, ukuran & halaman desktop...").assertIsDisplayed()
+
+        // Category 3: Sistem & Peluncur accordion
+        composeRule.onNodeWithTag("desktop_opt_cat_system").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            androidx.compose.ui.test.hasText("Personalize") and
+                androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("desktop_options_panel"))
+        ).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Restore default icons").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `file explorer persists sort and view settings, supports command bar view modes, clipboard, and isolated long-press context menus`() {
+        val app = composeRule.activity.application
+        val explorerRepo = com.example.data.FileExplorerRepository(app)
+        runBlocking {
+            explorerRepo.saveSortPreferences(com.example.model.ExplorerSortBy.NAME, true)
+            explorerRepo.saveViewMode(com.example.model.ExplorerViewMode.DETAILS)
+        }
+
+        passBootAndLogin()
+
+        try {
+            // Open File Explorer via This PC desktop icon -> maximize for comfortable desktop workspace -> Local Disk (C:)
+            composeRule.onNodeWithTag("desktop_shortcut_sys_this_pc").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("window_maximize_FILE_EXPLORER").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_this_pc_list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("explorer_grant_storage_access"))
+            composeRule.onNodeWithTag("explorer_grant_storage_access").assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_drive_c_card").performClick()
+            composeRule.waitForIdle()
+
+            // Always-visible Windows 11 Command Bar controls & internal storage banner
+            composeRule.onNodeWithTag("explorer_new_menu_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_cmd_cut").assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_cmd_copy").assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_cmd_paste").assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_cmd_sort").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_cmd_view").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_internal_access_banner").assertIsDisplayed()
+
+            // Change Sort by to Size (Descending) via Command Bar
+            composeRule.onNodeWithTag("explorer_cmd_sort").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_sort_option_SIZE").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_cmd_sort").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_sort_desc").performClick()
+            composeRule.waitForIdle()
+
+            // Switch View mode to Extra large icons via Command Bar
+            composeRule.onNodeWithTag("explorer_cmd_view").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_view_option_EXTRA_LARGE_ICONS").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Extra large icons").assertIsDisplayed()
+
+            // Verify persisted Sort & View survive ViewModel restart
+            val persisted = runBlocking { explorerRepo.loadInitialPrefs() }
+            assertEquals(com.example.model.ExplorerSortBy.SIZE, persisted.sortBy)
+            assertFalse(persisted.sortAscending)
+            assertEquals(com.example.model.ExplorerViewMode.EXTRA_LARGE_ICONS, persisted.viewMode)
+
+            val freshVm = com.example.viewmodel.FileExplorerViewModel(app)
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                ShadowLooper.idleMainLooper(30L, TimeUnit.MILLISECONDS)
+                freshVm.state.value.sortBy == com.example.model.ExplorerSortBy.SIZE &&
+                    !freshVm.state.value.sortAscending &&
+                    freshVm.state.value.viewMode == com.example.model.ExplorerViewMode.EXTRA_LARGE_ICONS
+            }
+            assertEquals(com.example.model.ExplorerSortBy.SIZE, freshVm.state.value.sortBy)
+            assertFalse(freshVm.state.value.sortAscending)
+            assertEquals(com.example.model.ExplorerViewMode.EXTRA_LARGE_ICONS, freshVm.state.value.viewMode)
+
+            // Open Documents folder and test long-press on item -> opens Item Context Menu only
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("explorer_item_Documents"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("explorer_item_Documents").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("explorer_item_Welcome to Win11.txt"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("explorer_item_Welcome to Win11.txt").performScrollTo().assertIsDisplayed()
+
+            composeRule.onNodeWithTag("explorer_item_Welcome to Win11.txt").performTouchInput {
+                longClick()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_item_context_menu").assertIsDisplayed()
+            composeRule.onNodeWithTag("explorer_canvas_context_menu").assertDoesNotExist()
+
+            // Copy item from context menu, switch to List view so ample empty canvas is visible, and Paste via empty-canvas long-press menu
+            composeRule.onNodeWithText("Copy").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("explorer_cmd_view").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_view_option_LIST").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("explorer_folder_canvas").performTouchInput {
+                longClick(percentOffset(0.85f, 0.90f))
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_canvas_context_menu").assertIsDisplayed()
+            composeRule.onNodeWithText("Paste").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("explorer_item_Welcome to Win11 (1).txt"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("explorer_item_Welcome to Win11 (1).txt").performScrollTo().assertIsDisplayed()
+
+            // Clean up duplicate file via item context menu -> Properties check, then checkbox select + delete
+            composeRule.onNodeWithTag("explorer_item_Welcome to Win11 (1).txt").performTouchInput {
+                longClick()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Properties").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_properties_dialog").assertIsDisplayed()
+            composeRule.onNodeWithText("OK").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("explorer_select_Welcome to Win11 (1).txt").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("explorer_cmd_delete").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("explorer_item_Welcome to Win11 (1).txt"))
+                    .fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("explorer_item_Welcome to Win11 (1).txt").assertDoesNotExist()
+        } finally {
+            runBlocking {
+                explorerRepo.saveSortPreferences(com.example.model.ExplorerSortBy.NAME, true)
+                explorerRepo.saveViewMode(com.example.model.ExplorerViewMode.DETAILS)
+                explorerRepo.emptyRecycleBin()
+            }
+        }
+    }
+
+    @Test
+    fun `wifi panel resolves connected ssid via fallback and more wifi settings opens windows 11 network wifi subpage`() {
+        val activityApp = composeRule.activity.application
+        val rootApp = ApplicationProvider.getApplicationContext<android.app.Application>()
+        listOf(activityApp, activityApp.applicationContext, rootApp).distinct().forEach { ctx ->
+            if (ctx is android.app.Application) {
+                org.robolectric.Shadows.shadowOf(ctx).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            val cmCtx = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val wmCtx = ctx.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            val shadowCmCtx = org.robolectric.Shadows.shadowOf(cmCtx)
+            val shadowWmCtx = org.robolectric.Shadows.shadowOf(wmCtx)
+
+            val wifiCapsCtx = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+            org.robolectric.Shadows.shadowOf(wifiCapsCtx).addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+            val activeNet = cmCtx.activeNetwork ?: org.robolectric.shadows.ShadowNetwork.newInstance(99)
+            shadowCmCtx.setDefaultNetworkActive(true)
+            shadowCmCtx.setNetworkCapabilities(activeNet, wifiCapsCtx)
+
+            @Suppress("DEPRECATION")
+            val ci = wmCtx.connectionInfo
+            org.robolectric.Shadows.shadowOf(ci).setSSID("\"Desember\"")
+            org.robolectric.Shadows.shadowOf(ci).setBSSID("aa:bb:cc:dd:ee:ff")
+            org.robolectric.Shadows.shadowOf(ci).setLinkSpeed(144)
+            org.robolectric.Shadows.shadowOf(ci).setFrequency(5180)
+            org.robolectric.Shadows.shadowOf(ci).setRssi(-52)
+            shadowWmCtx.setConnectionInfo(ci)
+            @Suppress("DEPRECATION")
+            wmCtx.setWifiEnabled(true)
+        }
+
+        val sysRepo = com.example.data.SystemRepository(activityApp)
+        val telemetry = sysRepo.readCurrentTelemetry()
+        assertTrue(telemetry.isWifiConnected)
+        assertEquals("Desember", telemetry.wifiDetails.ssid)
+        assertEquals("aa:bb:cc:dd:ee:ff", telemetry.wifiDetails.bssid)
+        assertEquals(144, telemetry.wifiDetails.linkSpeedMbps)
+
+        // Launch UI and verify "More Wi-Fi settings" routes to Windows 11 Settings > Network & internet > Wi-Fi
+        passBootAndLogin()
+
+        @Suppress("DEPRECATION")
+        activityApp.sendBroadcast(android.content.Intent(android.net.wifi.WifiManager.NETWORK_STATE_CHANGED_ACTION))
+        ShadowLooper.idleMainLooper(200L, TimeUnit.MILLISECONDS)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tray_wifi_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("win11_wifi_flyout").assertIsDisplayed()
+        try {
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                ShadowLooper.idleMainLooper(30L, TimeUnit.MILLISECONDS)
+                composeRule.onAllNodes(androidx.compose.ui.test.hasText("Desember"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (t: Throwable) {
+            val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.viewmodel.LauncherViewModel::class.java]
+            val vmTel = vm.uiState.value.telemetry
+            val vmApp = vm.getApplication<android.app.Application>()
+            val sameActApp = (vmApp === composeRule.activity.application)
+            val vmAppTel = com.example.data.SystemRepository(vmApp).readCurrentTelemetry()
+            vm.refreshTelemetry()
+            ShadowLooper.idleMainLooper(50L, TimeUnit.MILLISECONDS)
+            val afterRefresh = vm.uiState.value.telemetry
+            val freshTel = com.example.data.SystemRepository(composeRule.activity.application).readCurrentTelemetry()
+            val texts = composeRule.onAllNodes(
+                androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("win11_wifi_flyout")),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().mapNotNull { node ->
+                if (androidx.compose.ui.semantics.SemanticsProperties.Text in node.config) {
+                    node.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString()
+                } else null
+            }
+            throw AssertionError(
+                "Desember missing. texts=$texts, sameActApp=$sameActApp, vmTel=${vmTel.wifiDetails}, " +
+                    "afterRefresh=${afterRefresh.wifiDetails}, vmAppTel=${vmAppTel.wifiDetails}, freshTel=${freshTel.wifiDetails}",
+                t
+            )
+        }
+        composeRule.onNodeWithText("Desember").assertIsDisplayed()
+        composeRule.onNodeWithTag("qs_wifi_more_settings").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("win11_wifi_flyout").assertDoesNotExist()
+        composeRule.onNodeWithTag("win11_settings_window").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_connectivity_subpage").assertIsDisplayed()
+        composeRule.onNodeWithTag("net_breadcrumb_category").assertIsDisplayed()
+        composeRule.onNodeWithTag("net_wifi_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Connected to Desember").assertIsDisplayed()
+        composeRule.onNodeWithTag("net_wifi_available_networks_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("net_wifi_hardware_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("net_wifi_known_networks_row").performScrollTo().assertIsDisplayed()
+
+        // Also test from Quick Settings > Wi-Fi > More Wi-Fi settings
+        composeRule.onNodeWithTag("window_close_SETTINGS_PERSONALIZE").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tray_quick_settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("qs_tile_wifi_chevron").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("qs_wifi_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Desember").assertIsDisplayed()
+        composeRule.onNodeWithTag("qs_wifi_more_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("win11_quick_settings").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_connectivity_subpage").assertIsDisplayed()
+        composeRule.onNodeWithTag("net_wifi_card").assertIsDisplayed()
     }
 
     private fun androidx.compose.ui.unit.DpRect.centerX(): Float =
