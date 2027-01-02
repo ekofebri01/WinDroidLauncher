@@ -532,3 +532,71 @@ data class SettingsEnvironmentInfo(
     val isAirplaneModeOn: Boolean = false,
     val isDeviceSecure: Boolean = false
 )
+
+enum class PowerAction(
+    val label: String,
+    val confirmButtonLabel: String,
+    val description: String,
+    val isAdvancedRoot: Boolean,
+    val rootCommand: String,
+    val systemRebootReason: String? = null
+) {
+    SHUTDOWN(
+        label = "Shut down",
+        confirmButtonLabel = "Shut down",
+        description = "Mematikan perangkat sepenuhnya. Di perangkat non-root, Android memerlukan tombol Power fisik.",
+        isAdvancedRoot = false,
+        rootCommand = "svc power shutdown || reboot -p"
+    ),
+    RESTART(
+        label = "Restart",
+        confirmButtonLabel = "Restart",
+        description = "Memulai ulang sistem Android. Di perangkat non-root, Android memerlukan tombol Power fisik.",
+        isAdvancedRoot = false,
+        rootCommand = "svc power reboot || reboot"
+    ),
+    RECOVERY(
+        label = "Recovery",
+        confirmButtonLabel = "Ke Recovery",
+        description = "Restart langsung ke mode Recovery (TWRP, OrangeFox, atau bawaan). Memerlukan akses root.",
+        isAdvancedRoot = true,
+        rootCommand = "svc power reboot recovery || reboot recovery",
+        systemRebootReason = "recovery"
+    ),
+    BOOTLOADER(
+        label = "Bootloader",
+        confirmButtonLabel = "Ke Bootloader",
+        description = "Restart langsung ke mode Bootloader / Fastboot. Memerlukan akses root.",
+        isAdvancedRoot = true,
+        rootCommand = "svc power reboot bootloader || reboot bootloader",
+        systemRebootReason = "bootloader"
+    ),
+    DOWNLOAD(
+        label = "Download Mode",
+        confirmButtonLabel = "Ke Download",
+        description = "Restart ke mode Download (Odin) khusus perangkat Samsung. Memerlukan akses root.",
+        isAdvancedRoot = true,
+        rootCommand = "reboot download",
+        systemRebootReason = "download"
+    ),
+    SOFT_REBOOT(
+        label = "Soft Reboot",
+        confirmButtonLabel = "Soft Reboot",
+        description = "Me-restart antarmuka Android & SystemUI (zygote) dengan cepat tanpa mematikan kernel. Memerlukan akses root.",
+        isAdvancedRoot = true,
+        rootCommand = "setprop ctl.restart zygote"
+    ),
+    SAFE_MODE(
+        label = "Safe Mode",
+        confirmButtonLabel = "Ke Safe Mode",
+        description = "Restart ke Safe Mode dengan aplikasi pihak ketiga dinonaktifkan sementara. Memerlukan akses root.",
+        isAdvancedRoot = true,
+        rootCommand = "setprop persist.sys.safemode 1 && (svc power reboot || reboot)"
+    )
+}
+
+sealed interface PowerActionResult {
+    data object Success : PowerActionResult
+    data class RootDenied(val detail: String?) : PowerActionResult
+    data class UnavailableNonRoot(val message: String) : PowerActionResult
+}

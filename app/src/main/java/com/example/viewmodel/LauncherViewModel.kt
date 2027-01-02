@@ -41,6 +41,8 @@ import com.example.model.TaskbarStyle
 import com.example.model.WallpaperOption
 import com.example.model.WifiScanState
 import com.example.model.NearbySharingMode
+import com.example.model.PowerAction
+import com.example.model.PowerActionResult
 import com.example.model.Win11SettingsSection
 import com.example.model.Win11SettingsSubPage
 import com.example.model.parentSection
@@ -92,7 +94,10 @@ data class LauncherUiState(
     val activeSettingsSection: Win11SettingsSection = Win11SettingsSection.SYSTEM,
     val activeSettingsSubPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE,
     val settingsBackStack: List<Win11SettingsSection> = emptyList(),
-    val settingsEnvironmentInfo: SettingsEnvironmentInfo = SettingsEnvironmentInfo()
+    val settingsEnvironmentInfo: SettingsEnvironmentInfo = SettingsEnvironmentInfo(),
+    val pendingPowerAction: PowerAction? = null,
+    val isRootBinaryDetected: Boolean = false,
+    val isExecutingPowerAction: Boolean = false
 )
 
 sealed interface PendingWidgetAction {
@@ -165,7 +170,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val showDesktopLayoutDialog: Boolean = false,
         val activeSettingsSection: Win11SettingsSection = Win11SettingsSection.SYSTEM,
         val activeSettingsSubPage: Win11SettingsSubPage = Win11SettingsSubPage.NONE,
-        val settingsBackStack: List<Win11SettingsSection> = emptyList()
+        val settingsBackStack: List<Win11SettingsSection> = emptyList(),
+        val pendingPowerAction: PowerAction? = null,
+        val isRootBinaryDetected: Boolean = false,
+        val isExecutingPowerAction: Boolean = false
     )
 
     private val clockFlow: StateFlow<Long> = flow {
@@ -262,7 +270,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             activeSettingsSection = interaction.activeSettingsSection,
             activeSettingsSubPage = interaction.activeSettingsSubPage,
             settingsBackStack = interaction.settingsBackStack,
-            settingsEnvironmentInfo = settingsEnv
+            settingsEnvironmentInfo = settingsEnv,
+            pendingPowerAction = interaction.pendingPowerAction,
+            isRootBinaryDetected = interaction.isRootBinaryDetected,
+            isExecutingPowerAction = interaction.isExecutingPowerAction
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LauncherUiState())
 
@@ -768,7 +779,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun togglePowerMenu() {
-        uiInteractionFlow.update { it.copy(showPowerMenu = !it.showPowerMenu) }
+        var opening = false
+        uiInteractionFlow.update {
+            opening = !it.showPowerMenu
+            it.copy(showPowerMenu = opening)
+        }
+        if (opening) {
+            refreshRootStatus()
+        }
+    }
+
+    fun refreshRootStatus() {
+        viewModelScope.launch {
+            val detected = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                systemRepo.isRootBinaryAvailable()
+            }
+            uiInteractionFlow.update { it.copy(isRootBinaryDetected = detected) }
+        }
     }
 
     fun lockScreen() {
@@ -1389,33 +1416,62 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun performShutdown() {
-        closeAllPanels()
-        if (!systemRepo.performShutdown()) {
-            showToast("Mematikan perangkat memerlukan akses root atau izin sistem.")
+    fun requestPowerAction(action: PowerAction) {
+        refreshRootStatus()
+        uiInteractionFlow.update {
+            it.copy(
+                showPowerMenu = false,
+                activePanel = ActivePanel.NONE,
+                contextMenu = null,
+                pendingPowerAction = action,
+                isExecutingPowerAction = false
+            )
         }
     }
 
-    fun performRestart() {
-        closeAllPanels()
-        if (!systemRepo.performReboot(null)) {
-            showToast("Restart perangkat memerlukan akses root atau izin sistem.")
+    fun dismissPowerConfirm() {
+        uiInteractionFlow.update { current ->
+            if (current.isExecutingPowerAction) current
+            else current.copy(pendingPowerAction = null)
         }
     }
 
-    fun performRecoveryReboot() {
-        closeAllPanels()
-        if (!systemRepo.performReboot("recovery")) {
-            showToast("Reboot ke Recovery memerlukan perangkat berstatus Root.")
+    fun confirmPendingPowerAction() {
+        val current = uiInteractionFlow.value
+        val action = current.pendingPowerAction ?: return
+        if (current.isExecutingPowerAction) return
+
+        uiInteractionFlow.update { it.copy(isExecutingPowerAction = true) }
+        viewModelScope.launch {
+            val result = systemRepo.executePowerAction(action)
+            uiInteractionFlow.update {
+                it.copy(
+                    pendingPowerAction = null,
+                    isExecutingPowerAction = false
+                )
+            }
+            when (result) {
+                is PowerActionResult.Success -> {
+                    showToast("Menjalankan ${action.label}...")
+                }
+                is PowerActionResult.RootDenied -> {
+                    val detail = result.detail?.let { " ($it)" }.orEmpty()
+                    showToast("Akses root ditolak atau gagal menjalankan ${action.label}$detail.")
+                }
+                is PowerActionResult.UnavailableNonRoot -> {
+                    showToast(result.message)
+                }
+            }
         }
     }
 
-    fun performBootloaderReboot() {
-        closeAllPanels()
-        if (!systemRepo.performReboot("bootloader")) {
-            showToast("Reboot ke Bootloader memerlukan perangkat berstatus Root.")
-        }
-    }
+    fun performShutdown() = requestPowerAction(PowerAction.SHUTDOWN)
+
+    fun performRestart() = requestPowerAction(PowerAction.RESTART)
+
+    fun performRecoveryReboot() = requestPowerAction(PowerAction.RECOVERY)
+
+    fun performBootloaderReboot() = requestPowerAction(PowerAction.BOOTLOADER)
 
     fun openAppInfo(app: InstalledApp) {
         dismissContextMenu()

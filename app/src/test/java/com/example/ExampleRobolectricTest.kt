@@ -1293,8 +1293,11 @@ class ExampleRobolectricTest {
     @Test
     fun `wifi panel resolves connected ssid via fallback and more wifi settings opens windows 11 network wifi subpage`() {
         val activityApp = composeRule.activity.application
+        val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.viewmodel.LauncherViewModel::class.java]
+        val vmApp = vm.getApplication<android.app.Application>()
         val rootApp = ApplicationProvider.getApplicationContext<android.app.Application>()
-        listOf(activityApp, activityApp.applicationContext, rootApp).distinct().forEach { ctx ->
+        val targetContexts = listOf(vmApp, vmApp.applicationContext, activityApp, activityApp.applicationContext, rootApp).distinct()
+        targetContexts.forEach { ctx ->
             if (ctx is android.app.Application) {
                 org.robolectric.Shadows.shadowOf(ctx).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
             }
@@ -1321,7 +1324,7 @@ class ExampleRobolectricTest {
             wmCtx.setWifiEnabled(true)
         }
 
-        val sysRepo = com.example.data.SystemRepository(activityApp)
+        val sysRepo = com.example.data.SystemRepository(vmApp)
         val telemetry = sysRepo.readCurrentTelemetry()
         assertTrue(telemetry.isWifiConnected)
         assertEquals("Desember", telemetry.wifiDetails.ssid)
@@ -1332,42 +1335,17 @@ class ExampleRobolectricTest {
         passBootAndLogin()
 
         @Suppress("DEPRECATION")
-        activityApp.sendBroadcast(android.content.Intent(android.net.wifi.WifiManager.NETWORK_STATE_CHANGED_ACTION))
+        vmApp.sendBroadcast(android.content.Intent(android.net.wifi.WifiManager.NETWORK_STATE_CHANGED_ACTION))
         ShadowLooper.idleMainLooper(200L, TimeUnit.MILLISECONDS)
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("tray_wifi_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("win11_wifi_flyout").assertIsDisplayed()
-        try {
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                ShadowLooper.idleMainLooper(30L, TimeUnit.MILLISECONDS)
-                composeRule.onAllNodes(androidx.compose.ui.test.hasText("Desember"))
-                    .fetchSemanticsNodes().isNotEmpty()
-            }
-        } catch (t: Throwable) {
-            val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.viewmodel.LauncherViewModel::class.java]
-            val vmTel = vm.uiState.value.telemetry
-            val vmApp = vm.getApplication<android.app.Application>()
-            val sameActApp = (vmApp === composeRule.activity.application)
-            val vmAppTel = com.example.data.SystemRepository(vmApp).readCurrentTelemetry()
-            vm.refreshTelemetry()
-            ShadowLooper.idleMainLooper(50L, TimeUnit.MILLISECONDS)
-            val afterRefresh = vm.uiState.value.telemetry
-            val freshTel = com.example.data.SystemRepository(composeRule.activity.application).readCurrentTelemetry()
-            val texts = composeRule.onAllNodes(
-                androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("win11_wifi_flyout")),
-                useUnmergedTree = true
-            ).fetchSemanticsNodes().mapNotNull { node ->
-                if (androidx.compose.ui.semantics.SemanticsProperties.Text in node.config) {
-                    node.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString()
-                } else null
-            }
-            throw AssertionError(
-                "Desember missing. texts=$texts, sameActApp=$sameActApp, vmTel=${vmTel.wifiDetails}, " +
-                    "afterRefresh=${afterRefresh.wifiDetails}, vmAppTel=${vmAppTel.wifiDetails}, freshTel=${freshTel.wifiDetails}",
-                t
-            )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper(30L, TimeUnit.MILLISECONDS)
+            composeRule.onAllNodes(androidx.compose.ui.test.hasText("Desember"))
+                .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Desember").assertIsDisplayed()
         composeRule.onNodeWithTag("qs_wifi_more_settings").performClick()
@@ -1397,6 +1375,78 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("win11_quick_settings").assertDoesNotExist()
         composeRule.onNodeWithTag("settings_connectivity_subpage").assertIsDisplayed()
         composeRule.onNodeWithTag("net_wifi_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `start menu power menu shows root status, advanced reboot options, and always confirms before action`() {
+        // Verify PowerAction command mapping and safe JVM execution
+        assertTrue(com.example.model.PowerAction.SHUTDOWN.rootCommand.contains("svc power shutdown"))
+        assertTrue(com.example.model.PowerAction.RESTART.rootCommand.contains("svc power reboot"))
+        assertTrue(com.example.model.PowerAction.RECOVERY.rootCommand.contains("recovery"))
+        assertTrue(com.example.model.PowerAction.BOOTLOADER.rootCommand.contains("bootloader"))
+        assertTrue(com.example.model.PowerAction.DOWNLOAD.rootCommand.contains("reboot download"))
+        assertTrue(com.example.model.PowerAction.SOFT_REBOOT.rootCommand.contains("setprop ctl.restart zygote"))
+        assertTrue(com.example.model.PowerAction.SAFE_MODE.rootCommand.contains("persist.sys.safemode"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sysRepo = com.example.data.SystemRepository(context)
+        val execResult = runBlocking {
+            sysRepo.executePowerAction(com.example.model.PowerAction.SOFT_REBOOT)
+        }
+        assertTrue(
+            "Expected non-root or root-denied result without crashing in Robolectric, got $execResult",
+            execResult is com.example.model.PowerActionResult.UnavailableNonRoot ||
+                execResult is com.example.model.PowerActionResult.RootDenied
+        )
+
+        passBootAndLogin()
+
+        // Open Start Menu -> Power Menu
+        composeRule.onNodeWithTag("taskbar_start_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("start_power_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("start_power_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_menu_lock").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_menu_shutdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_menu_restart").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_menu_advanced_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_root_status_badge", useUnmergedTree = true).assertIsDisplayed()
+
+        // Expand Advanced reboot (Root) section and verify all 5 modes
+        composeRule.onNodeWithTag("power_menu_advanced_toggle").performClick()
+        composeRule.waitForIdle()
+
+        listOf(
+            "power_menu_recovery",
+            "power_menu_bootloader",
+            "power_menu_download",
+            "power_menu_soft_reboot",
+            "power_menu_safe_mode"
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+
+        // Selecting Soft Reboot opens mandatory confirmation dialog; Cancel closes it cleanly
+        composeRule.onNodeWithTag("power_menu_soft_reboot").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("power_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_confirm_cancel").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_confirm_proceed").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_confirm_cancel").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("power_confirm_dialog").assertDoesNotExist()
+
+        // Selecting Shut down also always shows confirmation dialog
+        composeRule.onNodeWithTag("start_power_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("power_menu_shutdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("power_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_confirm_cancel").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("power_confirm_dialog").assertDoesNotExist()
     }
 
     private fun androidx.compose.ui.unit.DpRect.centerX(): Float =

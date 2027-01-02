@@ -1179,6 +1179,122 @@ class SystemRepository(private val context: Context) {
         }
     }
 
+    private fun findSuBinaryPath(): String? {
+        val candidatePaths = listOf(
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/sbin/su",
+            "/su/bin/su",
+            "/system/sd/xbin/su",
+            "/system/bin/failsafe/su",
+            "/data/local/su",
+            "/data/local/bin/su",
+            "/data/local/xbin/su",
+            "/vendor/bin/su",
+            "/product/bin/su",
+            "/apex/com.android.runtime/bin/su",
+            "/magisk/.core/bin/su",
+            "/data/adb/ksu/bin/su",
+            "/data/adb/ap/bin/su"
+        )
+        return candidatePaths.firstOrNull { path ->
+            runCatching {
+                val file = java.io.File(path)
+                file.exists() && file.canExecute()
+            }.getOrDefault(false)
+        }
+    }
+
+    fun isRootBinaryAvailable(): Boolean = findSuBinaryPath() != null
+
+    suspend fun executePowerAction(action: com.example.model.PowerAction): com.example.model.PowerActionResult =
+        withContext(Dispatchers.IO) {
+            val suPath = findSuBinaryPath()
+            val hasRootBinary = suPath != null
+            var rootFailureDetail: String? = null
+
+            if (suPath != null) {
+                val execResult = runCatching {
+                    val process = ProcessBuilder(suPath, "-c", action.rootCommand)
+                        .redirectErrorStream(true)
+                        .start()
+                    // Close stdin immediately so su never blocks waiting for interactive password input.
+                    runCatching { process.outputStream.close() }
+
+                    val outputBuilder = StringBuilder()
+                    val readerThread = Thread {
+                        runCatching {
+                            process.inputStream.bufferedReader().use { reader ->
+                                val buffer = CharArray(512)
+                                while (true) {
+                                    val read = reader.read(buffer)
+                                    if (read <= 0) break
+                                    if (outputBuilder.length < 2048) {
+                                        val remaining = 2048 - outputBuilder.length
+                                        outputBuilder.append(buffer, 0, minOf(read, remaining))
+                                    }
+                                }
+                            }
+                        }
+                    }.apply {
+                        isDaemon = true
+                        start()
+                    }
+
+                    val completed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        process.waitFor(10L, java.util.concurrent.TimeUnit.SECONDS)
+                    } else {
+                        process.waitFor()
+                        true
+                    }
+                    if (!completed) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            process.destroyForcibly()
+                        } else {
+                            process.destroy()
+                        }
+                        runCatching { process.inputStream.close() }
+                        Triple(-1, false, "Timeout menunggu izin root")
+                    } else {
+                        readerThread.join(500L)
+                        Triple(process.exitValue(), true, outputBuilder.toString().trim())
+                    }
+                }.getOrElse { err ->
+                    Triple(-1, false, err.message)
+                }
+
+                if (execResult.first == 0) {
+                    return@withContext com.example.model.PowerActionResult.Success
+                }
+                rootFailureDetail = execResult.third?.takeIf { it.isNotBlank() }
+            }
+
+            // Fallback to system-privileged Android API (succeeds if installed as system app)
+            val systemOk = when (action) {
+                com.example.model.PowerAction.SHUTDOWN -> performShutdown()
+                com.example.model.PowerAction.RESTART -> performReboot(null)
+                com.example.model.PowerAction.RECOVERY,
+                com.example.model.PowerAction.BOOTLOADER,
+                com.example.model.PowerAction.DOWNLOAD -> performReboot(action.systemRebootReason)
+                com.example.model.PowerAction.SOFT_REBOOT,
+                com.example.model.PowerAction.SAFE_MODE -> false
+            }
+            if (systemOk) {
+                return@withContext com.example.model.PowerActionResult.Success
+            }
+
+            if (hasRootBinary) {
+                com.example.model.PowerActionResult.RootDenied(rootFailureDetail)
+            } else {
+                val fallbackMsg = if (action.isAdvancedRoot) {
+                    "${action.label} memerlukan akses root (Magisk / KernelSU / APatch)."
+                } else {
+                    "Android membatasi ${action.label} tanpa akses root. Tahan tombol Power fisik perangkat untuk melanjutkan."
+                }
+                com.example.model.PowerActionResult.UnavailableNonRoot(fallbackMsg)
+            }
+        }
+
     fun performShutdown(): Boolean {
         return runCatching {
             val shutdownIntent = Intent("android.intent.action.ACTION_REQUEST_SHUTDOWN").apply {
@@ -1195,12 +1311,7 @@ class SystemRepository(private val context: Context) {
     fun performReboot(reason: String? = null): Boolean {
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                powerManager?.reboot(reason)
-            } else {
-                @Suppress("DEPRECATION")
-                powerManager?.reboot(reason)
-            }
+            powerManager?.reboot(reason) ?: return false
             true
         }.getOrElse {
             false

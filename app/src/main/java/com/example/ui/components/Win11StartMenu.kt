@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.DesktopWindowType
 import com.example.model.ExplorerItem
 import com.example.model.InstalledApp
+import com.example.model.PowerAction
 import com.example.ui.theme.LocalWin11Colors
 import kotlinx.coroutines.launch
 
@@ -107,10 +108,8 @@ fun Win11StartMenu(
     onClearAvatarClick: () -> Unit = {},
     onOpenSystemAccounts: () -> Unit = {},
     onSignOutClick: () -> Unit = {},
-    onShutdownClick: () -> Unit = {},
-    onRestartClick: () -> Unit = {},
-    onRecoveryClick: () -> Unit = {},
-    onBootloaderClick: () -> Unit = {},
+    isRootDetected: Boolean = false,
+    onPowerActionSelect: (PowerAction) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val winColors = LocalWin11Colors.current
@@ -369,91 +368,17 @@ fun Win11StartMenu(
                                 modifier = Modifier.size(19.dp)
                             )
                         }
-                        DropdownMenu(
+                        Win11PowerMenuDropdown(
                             expanded = showPowerMenu,
-                            onDismissRequest = onTogglePowerMenu,
-                            containerColor = winColors.micaSurface
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Shut down", color = winColors.textPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = winColors.textPrimary)
-                                },
-                                onClick = {
-                                    onTogglePowerMenu()
-                                    onShutdownClick()
-                                },
-                                modifier = Modifier.testTag("power_menu_shutdown")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Restart", color = winColors.textPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = winColors.textPrimary)
-                                },
-                                onClick = {
-                                    onTogglePowerMenu()
-                                    onRestartClick()
-                                },
-                                modifier = Modifier.testTag("power_menu_restart")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Restart to Recovery (Root)", color = winColors.textPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = winColors.accent)
-                                },
-                                onClick = {
-                                    onTogglePowerMenu()
-                                    onRecoveryClick()
-                                },
-                                modifier = Modifier.testTag("power_menu_recovery")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Restart to Bootloader (Root)", color = winColors.textPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = winColors.accent)
-                                },
-                                onClick = {
-                                    onTogglePowerMenu()
-                                    onBootloaderClick()
-                                },
-                                modifier = Modifier.testTag("power_menu_bootloader")
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = winColors.subtleBorder)
-                            DropdownMenuItem(
-                                text = { Text("Lock screen", color = winColors.textPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = winColors.textPrimary)
-                                },
-                                onClick = onLockClick
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Refresh apps", color = winColors.textPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = winColors.textPrimary)
-                                },
-                                onClick = onRefreshClick
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Default Home App (Aman)", color = winColors.textPrimary) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = winColors.textPrimary)
-                                },
-                                onClick = onHomeSettingsClick
-                            )
-                            if (!fallbackHomeLabel.isNullOrBlank()) {
-                                DropdownMenuItem(
-                                    text = { Text("Kembali ke $fallbackHomeLabel", color = winColors.textPrimary) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.ExitToApp,
-                                            contentDescription = null,
-                                            tint = winColors.accent
-                                        )
-                                    },
-                                    onClick = onSwitchToSystemHome
-                                )
-                            }
-                        }
+                            isRootDetected = isRootDetected,
+                            fallbackHomeLabel = fallbackHomeLabel,
+                            onDismiss = onTogglePowerMenu,
+                            onLockClick = onLockClick,
+                            onPowerActionSelect = onPowerActionSelect,
+                            onRefreshClick = onRefreshClick,
+                            onHomeSettingsClick = onHomeSettingsClick,
+                            onSwitchToSystemHome = onSwitchToSystemHome
+                        )
                     }
                 }
             }

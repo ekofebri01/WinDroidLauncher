@@ -88,6 +88,7 @@ import com.example.ui.components.Win11FileExplorerContent
 import com.example.ui.components.Win11HiddenTrayFlyout
 import com.example.ui.components.Win11BootScreen
 import com.example.ui.components.Win11InAppUpdateDialog
+import com.example.ui.components.Win11PowerConfirmDialog
 import com.example.ui.components.Win11QuickSettingsFlyout
 import com.example.ui.components.Win11SettingsTitleBar
 import com.example.ui.components.Win11SettingsWindow
@@ -392,6 +393,7 @@ class MainActivity : ComponentActivity() {
                 enabled = state.startupStage != StartupStage.READY ||
                     state.isLocked ||
                     state.showSafeHomeDialog ||
+                    state.pendingPowerAction != null ||
                     state.showWidgetPickerDialog ||
                     state.showDesktopLayoutDialog ||
                     state.editingWidgetId != null ||
@@ -403,6 +405,7 @@ class MainActivity : ComponentActivity() {
                     state.startupStage != StartupStage.READY || state.isLocked -> {
                         // Keep startup boot / login screen active on Back press
                     }
+                    state.pendingPowerAction != null -> viewModel.dismissPowerConfirm()
                     state.showSafeHomeDialog -> viewModel.dismissSafeHomeDialog()
                     state.showWidgetPickerDialog -> viewModel.dismissWidgetPicker()
                     state.showDesktopLayoutDialog -> viewModel.dismissDesktopLayoutDialog()
@@ -1042,10 +1045,8 @@ private fun Win11DesktopRoot(
                         onClearAvatarClick = { viewModel.setUserAvatarUri(null) },
                         onOpenSystemAccounts = { viewModel.openAndroidAccountsSettings() },
                         onSignOutClick = { viewModel.signOutUser() },
-                        onShutdownClick = { viewModel.performShutdown() },
-                        onRestartClick = { viewModel.performRestart() },
-                        onRecoveryClick = { viewModel.performRecoveryReboot() },
-                        onBootloaderClick = { viewModel.performBootloaderReboot() }
+                        isRootDetected = state.isRootBinaryDetected,
+                        onPowerActionSelect = { viewModel.requestPowerAction(it) }
                     )
                 }
 
@@ -1399,6 +1400,17 @@ private fun Win11DesktopRoot(
             onRetryUpdate = { viewModel.startInAppUpdate() },
             onDismiss = { viewModel.dismissInAppUpdateStage() }
         )
+
+        // 6b. Windows 11 Power Action Confirmation Dialog (Shut down / Restart / Advanced root reboot)
+        state.pendingPowerAction?.let { pendingAction ->
+            Win11PowerConfirmDialog(
+                action = pendingAction,
+                isRootDetected = state.isRootBinaryDetected,
+                isExecuting = state.isExecutingPowerAction,
+                onDismiss = { viewModel.dismissPowerConfirm() },
+                onConfirm = { viewModel.confirmPendingPowerAction() }
+            )
+        }
 
         // 7. Pre-Desktop Sign-In Login Overlay (Cold Start & Manual Lock/Sign Out)
         AnimatedVisibility(
