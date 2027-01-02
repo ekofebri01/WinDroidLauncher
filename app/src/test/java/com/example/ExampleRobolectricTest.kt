@@ -1437,8 +1437,11 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("power_confirm_cancel").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("power_confirm_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("win11_start_menu").assertDoesNotExist()
 
-        // Selecting Shut down also always shows confirmation dialog
+        // Re-open Start Menu -> Power Menu -> Shut down also always shows confirmation dialog
+        composeRule.onNodeWithTag("taskbar_start_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("start_power_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("power_menu_shutdown").performScrollTo().performClick()
